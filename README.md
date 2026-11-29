@@ -125,6 +125,13 @@ quire-spec-language (public) depends on it.
   <img alt="The Quire repositories. The main chain runs from the standard, quire-specification, to the compiler, quire-spec-language, then quire-contract-ir, quire-contract-codegen and quire-contract-runtime. quire-spec-language also feeds quire-protocol, and quire-contract-ir feeds quire-analyze. quire-observation feeds quire-protocol and quire-mltl. Above the chain, quire-driver runs it, quire-integration tests it and quire-verification plans verification. Below it, shared libraries used throughout: quire-eval, quire-exact, quire-semantic-value, quire-walk, quire-canonical and quire-verification-contracts." src="docs/images/ecosystem-light.svg">
 </picture>
 
+## Dependency versions
+
+Before the alpha cut, pin each Agent IX Git dependency to a full commit revision
+from `main`. Package-manager pins are also allowed where published. At the cut,
+per-crate release tags become the supported form. Existing tags remain and may
+lag `main`; check the latest tag before choosing one.
+
 ## Building and testing
 
 ```bash
