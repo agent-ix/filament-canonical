@@ -1461,25 +1461,35 @@ fn admit(
                 });
             }
         };
-        let end = offset.saturating_add(width).min(input.len());
-        for _ in offset.saturating_add(1)..end {
+        for relative in 1..width {
+            let position = offset.saturating_add(relative);
+            if position >= input.len() {
+                return Err(ReadError::Malformed {
+                    offset,
+                    kind: Malformed::InvalidUtf8,
+                });
+            }
             provision
                 .work(WorkKind::InputScan, 1)
                 .map_err(ReadError::from)?;
+            let byte = input[position];
+            let continuation = (0x80..=0xbf).contains(&byte);
+            let second_byte = relative != 1
+                || match first {
+                    0xe0 => byte >= 0xa0,
+                    0xed => byte <= 0x9f,
+                    0xf0 => byte >= 0x90,
+                    0xf4 => byte <= 0x8f,
+                    _ => true,
+                };
+            if !continuation || !second_byte {
+                return Err(ReadError::Malformed {
+                    offset,
+                    kind: Malformed::InvalidUtf8,
+                });
+            }
         }
-        let Some(bytes) = input.get(offset..end) else {
-            return Err(ReadError::Malformed {
-                offset,
-                kind: Malformed::InvalidUtf8,
-            });
-        };
-        if bytes.len() != width || core::str::from_utf8(bytes).is_err() {
-            return Err(ReadError::Malformed {
-                offset,
-                kind: Malformed::InvalidUtf8,
-            });
-        }
-        offset = end;
+        offset = offset.saturating_add(width);
     }
     Ok(())
 }
@@ -2516,12 +2526,23 @@ impl<'i, 'r, B: Builder> Parser<'i, 'r, B> {
         let high = self.hex4(offset)?;
         let code = match high {
             0xD800..=0xDBFF => {
-                let remaining = self.input.len().saturating_sub(self.position).min(2);
+                if self.position >= self.input.len() {
+                    return Err(self.malformed(offset, Malformed::LoneSurrogate));
+                }
                 self.provision
-                    .work(WorkKind::InputScan, remaining)
+                    .work(WorkKind::InputScan, 1)
                     .map_err(ReadError::from)?;
-                let paired = self.input.get(self.position..self.position + 2) == Some(b"\\u");
-                if !paired {
+                if self.input[self.position] != b'\\' {
+                    return Err(self.malformed(offset, Malformed::LoneSurrogate));
+                }
+                let second = self.position + 1;
+                if second >= self.input.len() {
+                    return Err(self.malformed(offset, Malformed::LoneSurrogate));
+                }
+                self.provision
+                    .work(WorkKind::InputScan, 1)
+                    .map_err(ReadError::from)?;
+                if self.input[second] != b'u' {
                     return Err(self.malformed(offset, Malformed::LoneSurrogate));
                 }
                 let low_offset = self.position;

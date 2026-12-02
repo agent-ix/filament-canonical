@@ -317,3 +317,82 @@ fn input_limit_precedes_utf8_admission() {
     ));
     assert!(ledger.events.is_empty());
 }
+
+#[test]
+/// FR-001-AC-2: UTF-8 continuation admission stops before an invalid byte's successor.
+fn utf8_scan_denial_and_invalid_continuation_keep_the_exact_prefix() {
+    let input = b"\"\xe2(\xa1\"";
+    let mut allowed = Ledger::admitted();
+    let result = read_with_reservation(input, MAX_INPUT, &mut allowed);
+    assert!(matches!(
+        result,
+        Err(ReadError::Malformed {
+            offset: 1,
+            kind: quire_canonical::Malformed::InvalidUtf8
+        })
+    ));
+    let expected = [0, 1, 2].map(|_| ReservationRequest::Work {
+        kind: WorkKind::InputScan,
+        units: 1,
+    });
+    assert_eq!(allowed.events, expected);
+
+    for denied_at in 0..expected.len() {
+        let mut ledger = Ledger::denying(denied_at);
+        let result = read_with_reservation(input, MAX_INPUT, &mut ledger);
+        assert!(matches!(
+            result,
+            Err(ReadError::AdmissionDenied {
+                request: ReservationRequest::Work {
+                    kind: WorkKind::InputScan,
+                    units: 1
+                }
+            })
+        ));
+        assert_eq!(ledger.events, expected[..=denied_at]);
+    }
+}
+
+#[test]
+/// FR-001-AC-2: a surrogate-pair lookahead admits each prefix byte before checking it.
+fn surrogate_lookahead_denials_keep_the_exact_prefix() {
+    let input = br#""\ud800\x""#;
+    let mut allowed = Ledger::admitted();
+    let result = read_with_reservation(input, MAX_INPUT, &mut allowed);
+    assert!(matches!(
+        result,
+        Err(ReadError::Malformed {
+            offset: 1,
+            kind: quire_canonical::Malformed::LoneSurrogate
+        })
+    ));
+    let lookahead = &allowed.events[allowed.events.len() - 2..];
+    assert_eq!(
+        lookahead,
+        [
+            ReservationRequest::Work {
+                kind: WorkKind::InputScan,
+                units: 1,
+            },
+            ReservationRequest::Work {
+                kind: WorkKind::InputScan,
+                units: 1,
+            },
+        ]
+    );
+
+    for denied_at in allowed.events.len() - 2..allowed.events.len() {
+        let mut ledger = Ledger::denying(denied_at);
+        let result = read_with_reservation(input, MAX_INPUT, &mut ledger);
+        assert!(matches!(
+            result,
+            Err(ReadError::AdmissionDenied {
+                request: ReservationRequest::Work {
+                    kind: WorkKind::InputScan,
+                    units: 1
+                }
+            })
+        ));
+        assert_eq!(ledger.events, allowed.events[..=denied_at]);
+    }
+}
