@@ -130,7 +130,9 @@ pub use crate::read::{
     read, read_bounded, read_exact_with_reservation, read_with_reservation, Document, ExtractError,
     Items, Malformed, Members, Node, NodeId, NodeRef, Number, ReadError,
 };
-pub use crate::reservation::{Reservation, ReservationDenied};
+pub use crate::reservation::{
+    InitializedKind, Reservation, ReservationDenied, ReservationRequest, WorkKind,
+};
 pub use crate::shape::{deepest, nest, FixedShape};
 pub use crate::sink::Sink;
 #[cfg(feature = "std")]
@@ -225,8 +227,9 @@ where
     writer.finish()
 }
 
-/// As [`encode`], with the writer asking `reservation` before every growth of
-/// its own heap (see [`Writer::with_reservation`]).
+/// As [`encode`], with the writer asking `reservation` before native work,
+/// initialized data and every physical growth (see
+/// [`Writer::with_reservation`]).
 ///
 /// # Errors
 ///

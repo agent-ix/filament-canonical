@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Agent-IX
-//! A caller's say over the heap the writer reserves.
+//! A caller's admission decisions for native canonical work.
 //!
-//! A [`Reservation`] is asked for the bytes of every heap growth before the
-//! growth happens, so a caller that meters memory charges exactly what the
-//! writer allocates, by construction rather than by a separate estimate.
+//! A [`Reservation`] receives distinct requests for physical capacity,
+//! operation work and initialized data. Capacity requests retain the
+//! established full-capacity accounting contract; work units and initialized
+//! lengths are logical events and are never folded into capacity bytes.
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -28,30 +29,103 @@ impl From<Refusal> for Error {
     }
 }
 
+/// The kind of native work a caller can admit before the operation begins.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+#[non_exhaustive]
+pub enum WorkKind {
+    /// Inspecting bytes in the JSON input.
+    InputScan,
+    /// Converting a validated JSON number lexeme to its IEEE 754 value.
+    NumberParse,
+    /// Comparing UTF-8 name bytes already decoded by the reader.
+    ReaderNameCompare,
+    /// Comparing source offsets after equal reader names.
+    ReaderNameOffset,
+    /// Decoding an escaped name spelling from the writer's buffer.
+    WriterNameDecode,
+    /// Comparing decoded writer name bytes.
+    WriterNameCompare,
+    /// Sorting reader object-member indexes.
+    ReaderSort,
+    /// Sorting writer object members.
+    WriterSort,
+    /// Building temporary reader error paths or copied lexemes.
+    ReaderScratch,
+    /// Visiting one node or task while encoding a document.
+    DocumentVisit,
+    /// Processing a canonical writer event.
+    WriterVisit,
+}
+
+/// The kind of initialized data a caller can admit before it is written.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+#[non_exhaustive]
+pub enum InitializedKind {
+    /// Decoded UTF-8 text retained by the reader.
+    ReaderText,
+    /// A node range or tag in the document arena.
+    ArenaEntry,
+    /// An item or member index retained by the document.
+    IndexEntry,
+    /// A member, child, or closed-object index retained by the writer.
+    WriterIndexEntry,
+    /// A temporary reader stack, member, duplicate-sort, pointer, or lexeme.
+    ReaderScratch,
+    /// A task in the document encoder's explicit stack.
+    EncodeTask,
+    /// A state or traversal task in the canonical writer.
+    WriterStateEntry,
+    /// A decoded writer member name retained for sorting or an error.
+    WriterNameBuffer,
+    /// A byte in a writer-owned buffer or staged output.
+    WriterBuffer,
+}
+
+/// One caller-admission request from an existing native owner.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+#[non_exhaustive]
+pub enum ReservationRequest {
+    /// Physical heap capacity needed for one growth.
+    Capacity {
+        /// Full requested capacity in bytes.
+        bytes: usize,
+    },
+    /// Native work to perform before proceeding.
+    Work {
+        /// The owner operation being performed.
+        kind: WorkKind,
+        /// Exact event-local work amount.
+        units: usize,
+    },
+    /// Data length to initialize before writing it.
+    Initialized {
+        /// The owner data being initialized.
+        kind: InitializedKind,
+        /// Exact newly initialized length in bytes.
+        bytes: usize,
+    },
+}
+
 /// The smallest capacity a writer-owned list grows to.
 const MIN_CAPACITY: usize = 4;
 
-/// A caller's decision on heap growth, asked before each growth.
+/// A caller's decision on native admission.
 ///
-/// Every growth of a writer-owned list calls [`Reservation::reserve`] once
-/// with the full capacity, in bytes (element size times new capacity), that
-/// the growth asks the allocator for. The writer grows to exactly the
-/// capacity it computed, by doubling, so the bytes asked are the bytes
-/// requested from the allocator. Calls are made in the order the growths
-/// happen.
+/// Every physical growth calls [`Reservation::request`] with a `Capacity`
+/// request before asking the allocator. The default implementation delegates
+/// that request to [`Reservation::reserve`], preserving existing providers.
+/// Native work and initialized-data requests have their own typed kinds and
+/// units; the default permits them.
 ///
 /// # Accounting unit and retention
 ///
-/// The unit is bytes of list capacity, charged in full at each growth. A
-/// growth that cannot extend in place holds the old and the new block at once
-/// while it copies, and the full-capacity charge covers that moment; nothing
-/// is credited back when the old block goes. So the sum of the bytes asked is
-/// an upper bound on the writer's peak heap, equal to everything it requested
-/// from the allocator. Capacity is kept until the writer is finished,
-/// dropped, or has refused an event, and is reused across objects, so a
-/// list is regrown only when it outgrows its capacity. The destination of
-/// the output (the [`crate::Sink`]) is not the writer's heap and is never
-/// asked about.
+/// Capacity is measured in bytes of the full new allocation. A growth that
+/// cannot extend in place holds the old and new blocks while copying, so the
+/// charged capacity covers that peak; nothing is credited back when the old
+/// block goes. Work units and initialized byte lengths are reported exactly
+/// as defined by their request kinds, including when a list already has spare
+/// capacity. The destination of canonical output (the [`crate::Sink`]) is
+/// not writer-owned heap and is never subject to a capacity request.
 pub trait Reservation {
     /// Admit or refuse `bytes` of heap growth.
     ///
@@ -62,6 +136,16 @@ pub trait Reservation {
     /// [`Error::ReservationDenied`]. Whatever else the caller needs to know
     /// about the denial (which budget, what remained) stays with the caller.
     fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied>;
+
+    /// Admit one typed native work, initialization, or physical-capacity
+    /// request. Existing implementations keep their capacity behavior and
+    /// permit the new logical events by default.
+    fn request(&mut self, request: ReservationRequest) -> Result<(), ReservationDenied> {
+        match request {
+            ReservationRequest::Capacity { bytes } => self.reserve(bytes),
+            ReservationRequest::Work { .. } | ReservationRequest::Initialized { .. } => Ok(()),
+        }
+    }
 }
 
 /// A [`Reservation`] refused a growth.
@@ -135,9 +219,37 @@ impl<'r> Provision<'r> {
     /// itself.
     pub(crate) fn charge(&mut self, bytes: usize) -> Result<(), Refusal> {
         if let Some(reservation) = self.0.as_deref_mut() {
-            if reservation.reserve(bytes).is_err() {
+            if reservation
+                .request(ReservationRequest::Capacity { bytes })
+                .is_err()
+            {
                 return Err(Refusal::Denied { requested: bytes });
             }
+        }
+        Ok(())
+    }
+
+    /// Admit caller work before the corresponding native operation.
+    pub(crate) fn work(&mut self, kind: WorkKind, units: usize) -> Result<(), ReservationRequest> {
+        self.request(ReservationRequest::Work { kind, units })
+    }
+
+    /// Admit actual initialized bytes before writing them.
+    pub(crate) fn initialized(
+        &mut self,
+        kind: InitializedKind,
+        bytes: usize,
+    ) -> Result<(), ReservationRequest> {
+        self.request(ReservationRequest::Initialized { kind, bytes })
+    }
+
+    fn request(&mut self, request: ReservationRequest) -> Result<(), ReservationRequest> {
+        if self
+            .0
+            .as_deref_mut()
+            .is_some_and(|reservation| reservation.request(request).is_err())
+        {
+            return Err(request);
         }
         Ok(())
     }
