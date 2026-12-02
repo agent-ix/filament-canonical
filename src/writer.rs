@@ -65,19 +65,23 @@
 //!
 //! # Caller reservation
 //!
-//! [`Writer::with_reservation`] takes a [`crate::Reservation`], asked for the
-//! bytes of each growth of each list above (and of the walk's task stack, of
-//! the name a duplicate-member refusal carries, and of the output held back
-//! below) before the growth. Lists keep their capacity between outermost
-//! objects, so an array of objects grows them once, not once per element.
+//! [`Writer::with_reservation`] takes a [`crate::Reservation`]. Physical
+//! growth uses capacity requests for each list above, the walk's task stack,
+//! duplicate-member error name and held output. Typed work and initialized
+//! length requests cover sorting, name decoding, traversal and bytes or
+//! entries written into writer-owned lists. Lists keep their capacity
+//! between outermost objects, so an array of objects grows them once, not
+//! once per element; initialization is reported even when that capacity is
+//! already available.
 //!
 //! A streaming writer hands the sink bytes as they become final, so a
 //! refusal part-way through leaves a prefix in it. A metered writer instead
 //! holds the whole output and writes it to the sink in [`Writer::finish`]: a
 //! refusal at any point, for any shape of value, leaves the sink untouched
 //! and drops every list the writer holds. The held output is one more list,
-//! charged like the rest. Output is written once either way; the cost of
-//! holding it is its length in heap, which the reservation sees.
+//! charged as physical capacity and initialized output bytes separately.
+//! Output is written once either way; the cost of holding it is its length
+//! in heap, which the reservation sees.
 //!
 //! A caller's own [`crate::Encode`] implementation charges the working lists it
 //! allocates through [`Writer::reserve_list`] and [`Writer::reserve`].
@@ -106,11 +110,13 @@ use core::fmt;
 
 use crate::escape::escape_fragment;
 use crate::number::{exact_integer_double, with_double_text};
-use crate::order::{cmp_member_names, cmp_names, Unescaped};
+use crate::order::{
+    NameWork, Unescaped, cmp_member_names_admitted, cmp_names_admitted, try_heapsort_by,
+};
 use crate::reservation::Provision;
 use crate::{
-    CanonicalValue, Error, FixedShape, LimitExceeded, LimitKind, Limits, ProtocolViolation,
-    Reservation, Sink,
+    CanonicalValue, Error, FixedShape, InitializedKind, LimitExceeded, LimitKind, Limits,
+    ProtocolViolation, Reservation, Sink, WorkKind,
 };
 
 /// Where one member's canonical bytes (`"name":value`) were written in the
@@ -291,7 +297,8 @@ impl<'s, S: Sink + ?Sized> Writer<'s, S> {
     }
 
     /// A writer that feeds `sink` under `limits` and asks `reservation`
-    /// before every growth of its own heap (see [`Reservation`]).
+    /// before native work, initialized data and every physical growth (see
+    /// [`Reservation`]).
     ///
     /// A refused growth refuses the event with [`Error::ReservationDenied`]
     /// and the writer drops everything it holds. A metered writer holds the
@@ -539,6 +546,13 @@ impl<'s, S: Sink + ?Sized> Writer<'s, S> {
             if writer.in_order {
                 writer.provision.grow(&mut writer.ordered, 1)?;
                 writer.push_open(Open::Ordered)?;
+                writer
+                    .provision
+                    .initialized(
+                        InitializedKind::WriterStateEntry,
+                        core::mem::size_of::<Ordered>(),
+                    )
+                    .map_err(Error::from)?;
                 writer.ordered.push(Ordered {
                     names: writer.names.len(),
                     named: false,
@@ -555,6 +569,13 @@ impl<'s, S: Sink + ?Sized> Writer<'s, S> {
                 children: index_u32(writer.open_children.len())?,
                 pending: None,
             };
+            writer
+                .provision
+                .initialized(
+                    InitializedKind::WriterStateEntry,
+                    core::mem::size_of::<Frame>(),
+                )
+                .map_err(Error::from)?;
             writer.frames.push(frame);
             Ok(())
         })
@@ -615,6 +636,28 @@ impl<'s, S: Sink + ?Sized> Writer<'s, S> {
         self.guard(|writer| writer.provision.grow(list, additional).map_err(Error::from))
     }
 
+    /// Admit native work performed by an Encode implementation that uses
+    /// this writer and its caller's reservation.
+    ///
+    /// The units are the exact event-local amount defined by kind; it is not
+    /// a cumulative counter. On refusal, the writer is refused and releases
+    /// its internal buffers just like any other failed event.
+    pub fn admit_work(&mut self, kind: WorkKind, units: usize) -> Result<(), Error> {
+        self.guard(|writer| writer.provision.work(kind, units).map_err(Error::from))
+    }
+
+    /// Admit the actual length an Encode implementation is about to
+    /// initialize in its own temporary data, including space already within
+    /// capacity.
+    pub fn admit_initialized(&mut self, kind: InitializedKind, bytes: usize) -> Result<(), Error> {
+        self.guard(|writer| {
+            writer
+                .provision
+                .initialized(kind, bytes)
+                .map_err(Error::from)
+        })
+    }
+
     /// Ask the reservation for `bytes` of the caller's own working heap, to be
     /// allocated right after. A no-op without a reservation.
     ///
@@ -638,7 +681,11 @@ impl<'s, S: Sink + ?Sized> Writer<'s, S> {
         if self.refused {
             return Err(Error::Protocol(ProtocolViolation::AfterRefusal));
         }
-        let outcome = event(self);
+        let outcome = self
+            .provision
+            .work(WorkKind::WriterVisit, 1)
+            .map_err(Error::from)
+            .and_then(|()| event(self));
         if outcome.is_err() {
             self.refused = true;
             self.release();
@@ -729,6 +776,12 @@ impl<'s, S: Sink + ?Sized> Writer<'s, S> {
 
     fn push_open(&mut self, open: Open) -> Result<(), Error> {
         self.provision.grow(&mut self.stack, 1)?;
+        self.provision
+            .initialized(
+                InitializedKind::WriterStateEntry,
+                core::mem::size_of::<Open>(),
+            )
+            .map_err(Error::from)?;
         self.stack.push(open);
         Ok(())
     }
@@ -769,6 +822,9 @@ impl<'s, S: Sink + ?Sized> Writer<'s, S> {
             )
         } else {
             self.provision.grow(&mut self.buffer, bytes.len())?;
+            self.provision
+                .initialized(InitializedKind::WriterBuffer, bytes.len())
+                .map_err(Error::from)?;
             self.buffer.extend_from_slice(bytes);
             Ok(())
         }
@@ -839,7 +895,13 @@ impl<'s, S: Sink + ?Sized> Writer<'s, S> {
             let previous = self.names.get(start..).ok_or(Error::Internal {
                 invariant: "an open object's previous name lies inside the name list",
             })?;
-            if cmp_names(previous, name.as_bytes()).is_ge() {
+            let provision = &mut self.provision;
+            let order = cmp_names_admitted(previous, name.as_bytes(), || {
+                provision
+                    .work(WorkKind::WriterNameCompare, 1)
+                    .map_err(Error::from)
+            })?;
+            if order.is_ge() {
                 return Err(Error::MemberOrder { depth });
             }
             self.produce(b",")?;
@@ -850,6 +912,9 @@ impl<'s, S: Sink + ?Sized> Writer<'s, S> {
         self.produce(b":")?;
         self.names.truncate(start);
         self.provision.grow(&mut self.names, name.len())?;
+        self.provision
+            .initialized(InitializedKind::WriterNameBuffer, name.len())
+            .map_err(Error::from)?;
         self.names.extend_from_slice(name.as_bytes());
         let frame = self.top_ordered()?;
         frame.named = true;
@@ -879,6 +944,12 @@ impl<'s, S: Sink + ?Sized> Writer<'s, S> {
             invariant: "a member value follows its name",
         })?;
         self.provision.grow(&mut self.open_members, 1)?;
+        self.provision
+            .initialized(
+                InitializedKind::WriterIndexEntry,
+                core::mem::size_of::<Span>(),
+            )
+            .map_err(Error::from)?;
         self.open_members.push(Span { start, end });
         Ok(())
     }
@@ -903,23 +974,51 @@ impl<'s, S: Sink + ?Sized> Writer<'s, S> {
                 .ok_or(Error::Internal {
                     invariant: "an open object's members start inside the stack",
                 })?;
-        // Unstable sort: in place, no allocation. Names are unique (checked
-        // next), so stability cannot matter. A span outside the buffer sorts
-        // as empty here and is refused below.
-        members.sort_unstable_by(|left, right| {
-            cmp_member_names(
-                span_bytes(buffer, *left).unwrap_or_default(),
-                span_bytes(buffer, *right).unwrap_or_default(),
-            )
-        });
+        let provision = &mut self.provision;
+        if members.len() >= 2 {
+            provision
+                .work(WorkKind::WriterSort, members.len())
+                .map_err(Error::from)?;
+            try_heapsort_by(members, |left, right| {
+                cmp_member_names_admitted(
+                    span_bytes(buffer, *left).unwrap_or_default(),
+                    span_bytes(buffer, *right).unwrap_or_default(),
+                    |work| {
+                        let kind = match work {
+                            NameWork::Decode => WorkKind::WriterNameDecode,
+                            NameWork::Compare => WorkKind::WriterNameCompare,
+                        };
+                        provision.work(kind, 1).map_err(Error::from)
+                    },
+                )
+            })?;
+        }
         for pair in members.windows(2) {
             let [left, right] = pair else { continue };
             let member = span_bytes(buffer, *left)?;
-            if cmp_member_names(member, span_bytes(buffer, *right)?).is_eq() {
+            let comparison =
+                cmp_member_names_admitted(member, span_bytes(buffer, *right)?, |work| {
+                    let kind = match work {
+                        NameWork::Decode => WorkKind::WriterNameDecode,
+                        NameWork::Compare => WorkKind::WriterNameCompare,
+                    };
+                    provision.work(kind, 1).map_err(Error::from)
+                })?;
+            if comparison.is_eq() {
+                let name_length = decoded_member_name_length(member, provision)?;
                 let mut name = Vec::new();
-                self.provision
-                    .grow(&mut name, Unescaped::member_name(member).count())?;
-                name.extend(Unescaped::member_name(member));
+                provision.grow(&mut name, name_length)?;
+                let mut decoded = Unescaped::member_name(member);
+                while let Some(byte) = decoded.next_admitted(|| {
+                    provision
+                        .work(WorkKind::WriterNameDecode, 1)
+                        .map_err(Error::from)
+                })? {
+                    provision
+                        .initialized(InitializedKind::WriterNameBuffer, 1)
+                        .map_err(Error::from)?;
+                    name.push(byte);
+                }
                 return Err(Error::DuplicateMemberName {
                     name: String::from_utf8(name).unwrap_or_else(|invalid| {
                         String::from_utf8_lossy(invalid.as_bytes()).into_owned()
@@ -967,8 +1066,20 @@ impl<'s, S: Sink + ?Sized> Writer<'s, S> {
             self.open_children.truncate(frame.children as usize);
             let id = index_u32(self.closed.len())?;
             self.provision.grow(&mut self.closed, 1)?;
+            self.provision
+                .initialized(
+                    InitializedKind::WriterStateEntry,
+                    core::mem::size_of::<Closed>(),
+                )
+                .map_err(Error::from)?;
             self.closed.push(closed);
             self.provision.grow(&mut self.open_children, 1)?;
+            self.provision
+                .initialized(
+                    InitializedKind::WriterIndexEntry,
+                    core::mem::size_of::<u32>(),
+                )
+                .map_err(Error::from)?;
             self.open_children.push(id);
         }
         self.after_value()
@@ -1004,11 +1115,23 @@ impl<'s, S: Sink + ?Sized> Writer<'s, S> {
         children: &[u32],
     ) -> Result<(), Error> {
         provision.grow(tasks, 1)?;
+        provision
+            .initialized(
+                InitializedKind::WriterStateEntry,
+                core::mem::size_of::<Task>(),
+            )
+            .map_err(Error::from)?;
         tasks.push(Task::Body {
             owner: Owner::Root,
             next: 0,
         });
-        while let Some(task) = tasks.pop() {
+        while !tasks.is_empty() {
+            provision
+                .work(WorkKind::WriterVisit, 1)
+                .map_err(Error::from)?;
+            let Some(task) = tasks.pop() else {
+                break;
+            };
             match task {
                 Task::Bytes(start, end) => {
                     if start < end {
@@ -1025,6 +1148,12 @@ impl<'s, S: Sink + ?Sized> Writer<'s, S> {
                                 emit(&mut *self.sink, &mut self.staged, provision, b",")?;
                             }
                             provision.grow(tasks, 2)?;
+                            provision
+                                .initialized(
+                                    InitializedKind::WriterStateEntry,
+                                    core::mem::size_of::<Task>().saturating_mul(2),
+                                )
+                                .map_err(Error::from)?;
                             tasks.push(Task::Body {
                                 owner,
                                 next: next.saturating_add(1),
@@ -1050,6 +1179,13 @@ impl<'s, S: Sink + ?Sized> Writer<'s, S> {
                     let last = starts_by(span.end);
                     let inside = own_children.get(first..last).unwrap_or_default();
                     provision.grow(tasks, inside.len().saturating_mul(2).saturating_add(1))?;
+                    let task_count = inside.len().saturating_mul(2).saturating_add(1);
+                    provision
+                        .initialized(
+                            InitializedKind::WriterStateEntry,
+                            core::mem::size_of::<Task>().saturating_mul(task_count),
+                        )
+                        .map_err(Error::from)?;
                     let mut cursor = span.end;
                     for child in inside.iter().rev() {
                         let nested = self.closed_at(*child)?;
@@ -1110,13 +1246,32 @@ impl<'s, S: Sink + ?Sized> Writer<'s, S> {
             _ => {
                 return Err(Error::Internal {
                     invariant: "an enum wrapper closes after its one value",
-                })
+                });
             }
         }
         self.produce(b"}")?;
         self.stack.pop();
         self.after_value()
     }
+}
+
+fn decoded_member_name_length(
+    member: &[u8],
+    provision: &mut Provision<'_>,
+) -> Result<usize, Error> {
+    let mut decoded = Unescaped::member_name(member);
+    let mut length = 0_usize;
+    while decoded
+        .next_admitted(|| {
+            provision
+                .work(WorkKind::WriterNameDecode, 1)
+                .map_err(Error::from)
+        })?
+        .is_some()
+    {
+        length = length.saturating_add(1);
+    }
+    Ok(length)
 }
 
 /// Send finished canonical bytes to the sink, or hold them in `staged` while
@@ -1129,6 +1284,9 @@ fn emit<S: Sink + ?Sized>(
 ) -> Result<(), Error> {
     if provision.is_metered() {
         provision.grow(staged, bytes.len())?;
+        provision
+            .initialized(InitializedKind::WriterBuffer, bytes.len())
+            .map_err(Error::from)?;
         staged.extend_from_slice(bytes);
         Ok(())
     } else {
@@ -1179,6 +1337,12 @@ fn append<T: Copy>(
 ) -> Result<Span, Error> {
     let start = index_u32(list.len())?;
     provision.grow(list, items.len())?;
+    provision
+        .initialized(
+            InitializedKind::WriterIndexEntry,
+            core::mem::size_of::<T>().saturating_mul(items.len()),
+        )
+        .map_err(Error::from)?;
     list.extend_from_slice(items);
     Ok(Span {
         start,

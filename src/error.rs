@@ -10,6 +10,8 @@
 use alloc::string::{String, ToString as _};
 use core::fmt;
 
+use crate::ReservationRequest;
+
 /// Which configured limit an encoding reached.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 #[non_exhaustive]
@@ -64,6 +66,12 @@ impl fmt::Display for LimitExceeded {
 }
 
 impl core::error::Error for LimitExceeded {}
+
+impl From<ReservationRequest> for Error {
+    fn from(request: ReservationRequest) -> Self {
+        Self::AdmissionDenied { request }
+    }
+}
 
 /// Events reached the [`crate::Writer`] out of order: from a caller of the
 /// event API, or from a `Serialize` implementation (serde requires each map
@@ -197,6 +205,12 @@ pub enum Error {
     ReservationDenied {
         /// The bytes of growth the reservation was asked for.
         requested: usize,
+    },
+    /// The caller refused a native work or initialized-data request.
+    #[error("caller admission of {request:?} was denied")]
+    AdmissionDenied {
+        /// The exact typed request the caller refused.
+        request: ReservationRequest,
     },
     /// The byte sink refused a write.
     #[cfg(feature = "std")]

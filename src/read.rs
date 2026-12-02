@@ -3,9 +3,9 @@
 //! The shared reader of untrusted JSON, its arena tree, and the tree's
 //! canonical encoder.
 //!
-//! [`read`] parses RFC 8259 JSON text into a [`Document`] with one loop over
-//! the input and an explicit heap stack of open containers; nothing recurses,
-//! so a document of any depth reads on any thread stack. The tree is an
+//! [`read`] checks UTF-8 and then parses RFC 8259 JSON text into a [`Document`]
+//! with an explicit heap stack of open containers; nothing recurses, so a
+//! document of any depth reads on any thread stack. The tree is an
 //! arena: compact, width-adaptive vectors of ranges, tags and child ids, plus decoded text. Its `Clone`,
 //! `Debug`, `PartialEq` and `Drop` therefore walk flat vectors and never
 //! recurse either.
@@ -21,17 +21,15 @@
 //!   [`Reservation`], so one meter can also sit behind the canonical writer)
 //!   or [`read_bounded`] (a cumulative byte count).
 //!
-//! The reader calls [`Reservation::reserve`] once before each growth of one
-//! of its lists: ranges, tags, child ids and object members, the decoded
-//! text, the open-container stack, the children of open containers, the
-//! duplicate-name sort buffer, and the pointer and lexeme a
-//! [`ReadError::NumberOutOfRange`] or [`ReadError::DuplicateName`] carries.
-//! The unit is the same as the
-//! writer's: bytes of the full new capacity, element size times new
-//! capacity, charged at every growth and never credited back. The reader
-//! grows each list to exactly the capacity it computed (doubling, at least
-//! four elements), so the bytes asked are the bytes requested from the
-//! allocator and no length-based estimate is involved.
+//! Physical growth requests use [`ReservationRequest::Capacity`] before each
+//! list growth and retain the writer's full-new-capacity byte accounting.
+//! Native input inspection, parsing, number conversion, duplicate-name work
+//! and scratch formatting use typed work requests; strings, arena entries,
+//! indexes and scratch use initialized-length requests before writing. These
+//! logical requests remain distinct even when a list already has spare
+//! capacity. Capacity requests grow each list to exactly the computed size
+//! (doubling, at least four elements), so they describe allocation rather
+//! than a length-based estimate.
 //!
 //! [`read_exact_with_reservation`] asks for no growth history: one parser,
 //! generic over what it builds, reads the input once to count each list and
@@ -39,8 +37,10 @@
 //! exact final size. Its doc gives the bytes asked as a formula of the
 //! document, and the outcome order that differs under a tight budget.
 //!
-//! Retention: the sum of the bytes asked bounds the read's peak heap, since a
-//! growth that copies holds the old and the new block at once. When the read
+//! Retention: the sum of capacity-request bytes bounds the read's peak heap,
+//! since a growth that copies holds the old and the new block at once. Work
+//! units and initialized lengths are separate logical accounting and are not
+//! part of that capacity total. When the read
 //! returns, the open-container stack, the scratch lists and the sort buffer
 //! are dropped, and the [`Document`] keeps the rest,
 //! [`Document::retained_bytes`]. A refusal that carries a pointer or lexeme
@@ -53,9 +53,11 @@
 //! afterwards is the caller's own growth and is charged by the caller to the
 //! same meter.
 //!
-//! A refusal ([`ReadError::ReservationDenied`], or [`ReadError::Limit`] with
-//! [`LimitKind::WorkingBytes`] from `read_bounded`) comes before the denied
-//! growth, drops everything the reader holds and returns no document.
+//! A refusal ([`ReadError::ReservationDenied`] for physical growth,
+//! [`ReadError::AdmissionDenied`] for work or initialized data, or
+//! [`ReadError::Limit`] with [`LimitKind::WorkingBytes`] from `read_bounded`)
+//! comes before the denied action, drops everything the reader holds and
+//! returns no document.
 //! Growth uses `try_reserve_exact`, so exhausting memory is a different
 //! refusal, [`ReadError::Allocation`], not an abort.
 //!
@@ -85,8 +87,10 @@ mod extract;
 
 pub use extract::ExtractError;
 
+use crate::order::try_heapsort_by;
 use crate::{
-    Encode, Error, LimitExceeded, LimitKind, Reservation, ReservationDenied, Sink, Writer,
+    Encode, Error, InitializedKind, LimitExceeded, LimitKind, Reservation, ReservationDenied,
+    ReservationRequest, Sink, WorkKind, Writer,
 };
 
 /// Why [`read`] refused its input.
@@ -147,6 +151,12 @@ pub enum ReadError {
         /// The bytes of growth the reservation was asked for.
         requested: usize,
     },
+    /// The caller refused a native work or initialized-data request.
+    #[error("caller admission of {request:?} was denied while reading JSON")]
+    AdmissionDenied {
+        /// The exact typed request the caller refused.
+        request: ReservationRequest,
+    },
 }
 
 impl From<Refusal> for ReadError {
@@ -155,6 +165,12 @@ impl From<Refusal> for ReadError {
             Refusal::Denied { requested } => Self::ReservationDenied { requested },
             Refusal::Allocation { requested } => Self::Allocation { requested },
         }
+    }
+}
+
+impl From<ReservationRequest> for ReadError {
+    fn from(request: ReservationRequest) -> Self {
+        Self::AdmissionDenied { request }
     }
 }
 
@@ -398,15 +414,24 @@ impl RangeVec {
             Self::Bits32(values) => {
                 let range = Range32::encode(range).ok_or_else(index_allocation_error)?;
                 provision.grow(values, 1).map_err(ReadError::from)?;
+                provision
+                    .initialized(InitializedKind::ArenaEntry, core::mem::size_of::<Range32>())
+                    .map_err(ReadError::from)?;
                 values.push(range);
             }
             Self::Bits40(values) => {
                 let range = Range40::encode(range).ok_or_else(index_allocation_error)?;
                 provision.grow(values, 1).map_err(ReadError::from)?;
+                provision
+                    .initialized(InitializedKind::ArenaEntry, core::mem::size_of::<Range40>())
+                    .map_err(ReadError::from)?;
                 values.push(range);
             }
             Self::Native(values) => {
                 provision.grow(values, 1).map_err(ReadError::from)?;
+                provision
+                    .initialized(InitializedKind::ArenaEntry, core::mem::size_of::<Range>())
+                    .map_err(ReadError::from)?;
                 values.push(range);
             }
         }
@@ -501,11 +526,40 @@ impl IndexVec {
         .map_err(ReadError::from)
     }
 
-    fn push_reserved(&mut self, id: usize) -> Option<()> {
+    fn push_initialized(
+        &mut self,
+        provision: &mut Provision<'_>,
+        id: usize,
+    ) -> Result<(), ReadError> {
         match self {
             Self::Bits32(values) => {
-                values.push(u32::try_from(id).ok()?);
+                provision
+                    .initialized(InitializedKind::IndexEntry, core::mem::size_of::<u32>())
+                    .map_err(ReadError::from)?;
+                values.push(u32::try_from(id).map_err(|_| index_allocation_error())?);
             }
+            Self::Bits40(values) => {
+                provision
+                    .initialized(
+                        InitializedKind::IndexEntry,
+                        core::mem::size_of::<Packed40>(),
+                    )
+                    .map_err(ReadError::from)?;
+                values.push(Packed40::encode(id).ok_or_else(index_allocation_error)?);
+            }
+            Self::Native(values) => {
+                provision
+                    .initialized(InitializedKind::IndexEntry, core::mem::size_of::<usize>())
+                    .map_err(ReadError::from)?;
+                values.push(id);
+            }
+        }
+        Ok(())
+    }
+
+    fn push_reserved(&mut self, id: usize) -> Option<()> {
+        match self {
+            Self::Bits32(values) => values.push(u32::try_from(id).ok()?),
             Self::Bits40(values) => values.push(Packed40::encode(id)?),
             Self::Native(values) => values.push(id),
         }
@@ -595,6 +649,50 @@ impl MemberVec {
             Self::Native(values) => provision.grow(values, additional),
         }
         .map_err(ReadError::from)
+    }
+
+    fn push_initialized(
+        &mut self,
+        provision: &mut Provision<'_>,
+        name: Range,
+        id: usize,
+    ) -> Result<(), ReadError> {
+        match self {
+            Self::Bits32(values) => {
+                provision
+                    .initialized(
+                        InitializedKind::IndexEntry,
+                        core::mem::size_of::<Member32>(),
+                    )
+                    .map_err(ReadError::from)?;
+                values.push(Member32 {
+                    name: Range32::encode(name).ok_or_else(index_allocation_error)?,
+                    id: u32::try_from(id).map_err(|_| index_allocation_error())?,
+                });
+            }
+            Self::Bits40(values) => {
+                provision
+                    .initialized(
+                        InitializedKind::IndexEntry,
+                        core::mem::size_of::<Member40>(),
+                    )
+                    .map_err(ReadError::from)?;
+                values.push(Member40 {
+                    name: Range40::encode(name).ok_or_else(index_allocation_error)?,
+                    id: Packed40::encode(id).ok_or_else(index_allocation_error)?,
+                });
+            }
+            Self::Native(values) => {
+                provision
+                    .initialized(
+                        InitializedKind::IndexEntry,
+                        core::mem::size_of::<(Range, usize)>(),
+                    )
+                    .map_err(ReadError::from)?;
+                values.push((name, id));
+            }
+        }
+        Ok(())
     }
 
     fn push_reserved(&mut self, name: Range, id: usize) -> Option<()> {
@@ -1106,8 +1204,13 @@ impl Encode for NodeRef<'_> {
         let document = self.document;
         let mut tasks = Vec::new();
         writer.reserve_list(&mut tasks, 1)?;
+        writer.admit_initialized(InitializedKind::EncodeTask, core::mem::size_of::<Task>())?;
         tasks.push(Task::Value(self.id));
-        while let Some(task) = tasks.pop() {
+        while !tasks.is_empty() {
+            writer.admit_work(WorkKind::DocumentVisit, 1)?;
+            let Some(task) = tasks.pop() else {
+                break;
+            };
             match task {
                 Task::Value(id) => match document.slot(id).kind(document) {
                     SlotKind::Null => writer.null()?,
@@ -1117,7 +1220,12 @@ impl Encode for NodeRef<'_> {
                     SlotKind::Array(range) => {
                         writer.begin_array()?;
                         let mut ids = document.item_ids(range).unwrap_or_else(IndexIter::empty);
-                        writer.reserve_list(&mut tasks, ids.len().saturating_add(1))?;
+                        let additional = ids.len().saturating_add(1);
+                        writer.reserve_list(&mut tasks, additional)?;
+                        writer.admit_initialized(
+                            InitializedKind::EncodeTask,
+                            core::mem::size_of::<Task>().saturating_mul(additional),
+                        )?;
                         tasks.push(Task::EndArray);
                         tasks.extend(ids.by_ref().rev().map(Task::Value));
                     }
@@ -1126,9 +1234,11 @@ impl Encode for NodeRef<'_> {
                         let mut pairs = document
                             .member_pairs(range)
                             .unwrap_or_else(MemberIter::empty);
-                        writer.reserve_list(
-                            &mut tasks,
-                            pairs.len().saturating_mul(2).saturating_add(1),
+                        let additional = pairs.len().saturating_mul(2).saturating_add(1);
+                        writer.reserve_list(&mut tasks, additional)?;
+                        writer.admit_initialized(
+                            InitializedKind::EncodeTask,
+                            core::mem::size_of::<Task>().saturating_mul(additional),
                         )?;
                         tasks.push(Task::EndObject);
                         for (name, id) in pairs.by_ref().rev() {
@@ -1160,13 +1270,14 @@ pub fn read(input: &[u8], max_input_bytes: u64) -> Result<Document, ReadError> {
     read_provisioned(input, max_input_bytes, Provision::default())
 }
 
-/// As [`read`], with the reader asking `reservation` before every growth of
-/// its own heap (see the module docs for the accounting unit).
+/// As [`read`], with the reader asking `reservation` before native work,
+/// initialized data and every physical growth (see the module docs).
 ///
 /// # Errors
 ///
-/// As [`read`], and [`ReadError::ReservationDenied`] when `reservation`
-/// refuses a growth. The encoded-input limit is checked first, so an input
+/// As [`read`], and [`ReadError::ReservationDenied`] for refused physical
+/// growth or [`ReadError::AdmissionDenied`] for refused work or initialized
+/// data. The input-byte limit is checked first, so an input
 /// over `max_input_bytes` is refused as [`ReadError::Limit`] without
 /// `reservation` being asked anything.
 pub fn read_with_reservation(
@@ -1179,10 +1290,12 @@ pub fn read_with_reservation(
 
 /// As [`read_with_reservation`], but every list of the [`Document`] is
 /// allocated once, at its exact final size, so the reservation is asked for
-/// the document itself rather than for its growth history.
+/// the document itself rather than for its growth history. Work and
+/// initialized data are still admitted at each reached native owner site.
 ///
-/// The input is read twice by the one parser. Pass 1 runs the grammar with a
-/// builder that only counts: decoded text bytes `T`, nodes `V`, array child
+/// The input is first scanned for UTF-8, with each byte admitted before it is
+/// inspected. Then the one parser reads it twice. Pass 1 runs the grammar
+/// with a builder that only counts: decoded text bytes `T`, nodes `V`, array child
 /// ids `I`, object members `M`, and the most children of open arrays `Hi`,
 /// of open objects `Hm`, and of one object whose names are sorted for the
 /// duplicate check `Ho`. Its only heap is the open-container stack, which
@@ -1316,7 +1429,11 @@ impl Reservation for WorkingBudget {
 
 /// Refuse an input over `max_input_bytes` before any of it is read, then
 /// check that it is UTF-8.
-fn admit(input: &[u8], max_input_bytes: u64) -> Result<&str, ReadError> {
+fn admit(
+    input: &[u8],
+    max_input_bytes: u64,
+    provision: &mut Provision<'_>,
+) -> Result<(), ReadError> {
     let length = u64::try_from(input.len()).unwrap_or(u64::MAX);
     if length > max_input_bytes {
         return Err(LimitExceeded {
@@ -1326,20 +1443,55 @@ fn admit(input: &[u8], max_input_bytes: u64) -> Result<&str, ReadError> {
         }
         .into());
     }
-    core::str::from_utf8(input).map_err(|error| ReadError::Malformed {
-        offset: error.valid_up_to(),
-        kind: Malformed::InvalidUtf8,
-    })
+    let mut offset = 0;
+    while offset < input.len() {
+        provision
+            .work(WorkKind::InputScan, 1)
+            .map_err(ReadError::from)?;
+        let first = input[offset];
+        let width = match first {
+            0x00..=0x7f => 1,
+            0xc2..=0xdf => 2,
+            0xe0..=0xef => 3,
+            0xf0..=0xf4 => 4,
+            _ => {
+                return Err(ReadError::Malformed {
+                    offset,
+                    kind: Malformed::InvalidUtf8,
+                });
+            }
+        };
+        let end = offset.saturating_add(width).min(input.len());
+        for _ in offset.saturating_add(1)..end {
+            provision
+                .work(WorkKind::InputScan, 1)
+                .map_err(ReadError::from)?;
+        }
+        let Some(bytes) = input.get(offset..end) else {
+            return Err(ReadError::Malformed {
+                offset,
+                kind: Malformed::InvalidUtf8,
+            });
+        };
+        if bytes.len() != width || core::str::from_utf8(bytes).is_err() {
+            return Err(ReadError::Malformed {
+                offset,
+                kind: Malformed::InvalidUtf8,
+            });
+        }
+        offset = end;
+    }
+    Ok(())
 }
 
 fn read_provisioned(
     input: &[u8],
     max_input_bytes: u64,
-    provision: Provision<'_>,
+    mut provision: Provision<'_>,
 ) -> Result<Document, ReadError> {
-    let source = admit(input, max_input_bytes)?;
-    let width = IndexWidth::for_bound(source.len());
-    let mut parser = Parser::new(source, provision, Vec::new(), Build::new(width));
+    admit(input, max_input_bytes, &mut provision)?;
+    let width = IndexWidth::for_bound(input.len());
+    let mut parser = Parser::new(input, provision, Vec::new(), Build::new(width));
     let root = parser.run()?;
     Ok(parser.builder.into_document(root))
 }
@@ -1347,13 +1499,13 @@ fn read_provisioned(
 fn read_exact_provisioned(
     input: &[u8],
     max_input_bytes: u64,
-    provision: Provision<'_>,
+    mut provision: Provision<'_>,
 ) -> Result<Document, ReadError> {
-    let source = admit(input, max_input_bytes)?;
-    let width = IndexWidth::for_bound(source.len());
+    admit(input, max_input_bytes, &mut provision)?;
+    let width = IndexWidth::for_bound(input.len());
     // Pass 1: the grammar with the counting builder. Its only heap is the
     // open-container stack.
-    let mut counting = Parser::new(source, provision, Vec::new(), Count::default());
+    let mut counting = Parser::new(input, provision, Vec::new(), Count::default());
     let counted = counting.run();
     let Parser {
         mut provision,
@@ -1380,7 +1532,7 @@ fn read_exact_provisioned(
     // already holds the deepest nesting.
     stack.clear();
     let build = Build::exact(&count, width, &mut provision)?;
-    let mut parser = Parser::new(source, provision, stack, build);
+    let mut parser = Parser::new(input, provision, stack, build);
     let root = parser.run()?;
     Ok(parser.builder.into_document(root))
 }
@@ -1563,7 +1715,13 @@ impl Build {
     fn owned(provision: &mut Provision<'_>, text: &str) -> Result<String, ReadError> {
         let mut copy = String::new();
         provision
+            .work(WorkKind::ReaderScratch, text.len())
+            .map_err(ReadError::from)?;
+        provision
             .grow_text(&mut copy, text.len())
+            .map_err(ReadError::from)?;
+        provision
+            .initialized(InitializedKind::ReaderScratch, text.len())
             .map_err(ReadError::from)?;
         copy.push_str(text);
         Ok(copy)
@@ -1591,6 +1749,9 @@ impl Build {
         let mut members_end = self.scratch_members.len();
         if let Some((name, children_start)) = below {
             provision.grow(&mut steps, 1).map_err(ReadError::from)?;
+            provision
+                .initialized(InitializedKind::ReaderScratch, core::mem::size_of::<Step>())
+                .map_err(ReadError::from)?;
             steps.push(Step::Name(name));
             // The object being closed still has its members on the shared
             // list; the ones below it belong to the objects around it.
@@ -1603,11 +1764,17 @@ impl Build {
                     .and_then(|index| self.scratch_members.get(index));
                 if let Some(member) = member {
                     provision.grow(&mut steps, 1).map_err(ReadError::from)?;
+                    provision
+                        .initialized(InitializedKind::ReaderScratch, core::mem::size_of::<Step>())
+                        .map_err(ReadError::from)?;
                     steps.push(Step::Name(member.name));
                 }
                 members_end = open.start;
             } else {
                 provision.grow(&mut steps, 1).map_err(ReadError::from)?;
+                provision
+                    .initialized(InitializedKind::ReaderScratch, core::mem::size_of::<Step>())
+                    .map_err(ReadError::from)?;
                 steps.push(Step::Index(items_end.saturating_sub(open.start)));
                 items_end = open.start;
             }
@@ -1616,17 +1783,24 @@ impl Build {
         // decimal index or the name with `~` and `/` doubled.
         let mut length = 0_usize;
         for step in &steps {
+            provision
+                .work(WorkKind::ReaderScratch, 1)
+                .map_err(ReadError::from)?;
             let part = match step {
                 Step::Index(index) => index
                     .checked_ilog10()
                     .map_or(1, |digits| digits as usize + 1),
                 Step::Name(range) => {
                     let name = self.text.get(range.start..range.end).unwrap_or_default();
-                    name.len()
-                        + name
-                            .bytes()
-                            .filter(|byte| matches!(byte, b'~' | b'/'))
-                            .count()
+                    let mut part = 0;
+                    for index in 0..name.len() {
+                        provision
+                            .work(WorkKind::ReaderScratch, 1)
+                            .map_err(ReadError::from)?;
+                        let byte = name.as_bytes()[index];
+                        part += 1 + usize::from(matches!(byte, b'~' | b'/'));
+                    }
+                    part
                 }
             };
             length = length.saturating_add(1).saturating_add(part);
@@ -1636,16 +1810,42 @@ impl Build {
             .grow_text(&mut pointer, length)
             .map_err(ReadError::from)?;
         for step in steps.iter().rev() {
+            provision
+                .work(WorkKind::ReaderScratch, 1)
+                .map_err(ReadError::from)?;
+            provision
+                .initialized(InitializedKind::ReaderScratch, 1)
+                .map_err(ReadError::from)?;
             pointer.push('/');
             match step {
                 Step::Index(index) => {
                     use core::fmt::Write as _;
                     // Writing to a String reserved above cannot fail.
+                    let digits = index
+                        .checked_ilog10()
+                        .map_or(1, |digits| digits as usize + 1);
+                    provision
+                        .work(WorkKind::ReaderScratch, digits)
+                        .map_err(ReadError::from)?;
+                    provision
+                        .initialized(InitializedKind::ReaderScratch, digits)
+                        .map_err(ReadError::from)?;
                     let _ = write!(pointer, "{index}");
                 }
                 Step::Name(range) => {
                     let name = self.text.get(range.start..range.end).unwrap_or_default();
+                    provision
+                        .work(WorkKind::ReaderScratch, name.len())
+                        .map_err(ReadError::from)?;
                     for character in name.chars() {
+                        let initialized = if matches!(character, '~' | '/') {
+                            2
+                        } else {
+                            character.len_utf8()
+                        };
+                        provision
+                            .initialized(InitializedKind::ReaderScratch, initialized)
+                            .map_err(ReadError::from)?;
                         match character {
                             '~' => pointer.push_str("~0"),
                             '/' => pointer.push_str("~1"),
@@ -1684,15 +1884,35 @@ impl Build {
         provision
             .grow(&mut self.order, children.len())
             .map_err(ReadError::from)?;
+        provision
+            .work(WorkKind::ReaderSort, children.len())
+            .map_err(ReadError::from)?;
+        provision
+            .initialized(
+                InitializedKind::ReaderScratch,
+                core::mem::size_of::<usize>().saturating_mul(children.len()),
+            )
+            .map_err(ReadError::from)?;
         self.order.extend(0..children.len());
-        self.order
-            .sort_unstable_by(|left, right| name_of(*left).cmp(&name_of(*right)));
+        try_heapsort_by(&mut self.order, |left, right| {
+            let (left_name, left_offset) = name_of(*left);
+            let (right_name, right_offset) = name_of(*right);
+            let order = compare_reader_names(provision, left_name, right_name)?;
+            if order.is_eq() {
+                provision
+                    .work(WorkKind::ReaderNameOffset, 1)
+                    .map_err(ReadError::from)?;
+                Ok::<_, ReadError>(left_offset.cmp(&right_offset))
+            } else {
+                Ok::<_, ReadError>(order)
+            }
+        })?;
         let mut repeat = None;
         for pair in self.order.windows(2) {
             let [left, right] = pair else { continue };
             let (left_name, _) = name_of(*left);
             let (right_name, later) = name_of(*right);
-            if left_name == right_name {
+            if compare_reader_names(provision, left_name, right_name)?.is_eq() {
                 // Sorted by (name, offset), so `right` is the later one.
                 repeat = children.get(*right).map(|member| (member.name, later));
                 break;
@@ -1706,6 +1926,28 @@ impl Build {
     }
 }
 
+fn compare_reader_names(
+    provision: &mut Provision<'_>,
+    left: &str,
+    right: &str,
+) -> Result<core::cmp::Ordering, ReadError> {
+    let left = left.as_bytes();
+    let right = right.as_bytes();
+    for index in 0..left.len().min(right.len()) {
+        provision
+            .work(WorkKind::ReaderNameCompare, 1)
+            .map_err(ReadError::from)?;
+        let order = left[index].cmp(&right[index]);
+        if !order.is_eq() {
+            return Ok(order);
+        }
+    }
+    provision
+        .work(WorkKind::ReaderNameCompare, 1)
+        .map_err(ReadError::from)?;
+    Ok(left.len().cmp(&right.len()))
+}
+
 impl Builder for Build {
     fn text_len(&self) -> usize {
         self.text.len()
@@ -1715,6 +1957,9 @@ impl Builder for Build {
         provision
             .grow_text(&mut self.text, piece.len())
             .map_err(ReadError::from)?;
+        provision
+            .initialized(InitializedKind::ReaderText, piece.len())
+            .map_err(ReadError::from)?;
         self.text.push_str(piece);
         Ok(())
     }
@@ -1723,6 +1968,9 @@ impl Builder for Build {
         let id = self.ranges.len();
         self.ranges.grow_push(provision, slot.range)?;
         provision.grow(&mut self.tags, 1).map_err(ReadError::from)?;
+        provision
+            .initialized(InitializedKind::ArenaEntry, core::mem::size_of::<SlotTag>())
+            .map_err(ReadError::from)?;
         self.tags.push(slot.tag);
         Ok(id)
     }
@@ -1743,6 +1991,12 @@ impl Builder for Build {
         provision
             .grow(&mut self.scratch_items, 1)
             .map_err(ReadError::from)?;
+        provision
+            .initialized(
+                InitializedKind::ReaderScratch,
+                core::mem::size_of::<usize>(),
+            )
+            .map_err(ReadError::from)?;
         self.scratch_items.push(id);
         Ok(())
     }
@@ -1754,6 +2008,12 @@ impl Builder for Build {
     ) -> Result<(), ReadError> {
         provision
             .grow(&mut self.scratch_members, 1)
+            .map_err(ReadError::from)?;
+        provision
+            .initialized(
+                InitializedKind::ReaderScratch,
+                core::mem::size_of::<PendingMember>(),
+            )
             .map_err(ReadError::from)?;
         self.scratch_members.push(member);
         Ok(())
@@ -1779,8 +2039,7 @@ impl Builder for Build {
             self.members.grow_for(provision, pending.len())?;
             for member in pending {
                 self.members
-                    .push_reserved(member.name, member.id)
-                    .ok_or_else(index_allocation_error)?;
+                    .push_initialized(provision, member.name, member.id)?;
             }
             self.scratch_members.truncate(open.start);
             Slot::object(Range {
@@ -1792,9 +2051,7 @@ impl Builder for Build {
             let start = self.items.len();
             self.items.grow_for(provision, items.len())?;
             for id in items {
-                self.items
-                    .push_reserved(*id)
-                    .ok_or_else(index_allocation_error)?;
+                self.items.push_initialized(provision, *id)?;
             }
             self.scratch_items.truncate(open.start);
             Slot::array(Range {
@@ -1945,7 +2202,6 @@ impl Builder for Count {
 
 struct Parser<'i, 'r, B> {
     provision: Provision<'r>,
-    source: &'i str,
     input: &'i [u8],
     position: usize,
     stack: Vec<OpenContainer>,
@@ -1954,15 +2210,14 @@ struct Parser<'i, 'r, B> {
 
 impl<'i, 'r, B: Builder> Parser<'i, 'r, B> {
     fn new(
-        source: &'i str,
+        input: &'i [u8],
         provision: Provision<'r>,
         stack: Vec<OpenContainer>,
         builder: B,
     ) -> Self {
         Self {
             provision,
-            source,
-            input: source.as_bytes(),
+            input,
             position: 0,
             stack,
             builder,
@@ -1982,6 +2237,16 @@ impl<'i, 'r, B: Builder> Parser<'i, 'r, B> {
         self.input.get(self.position).copied()
     }
 
+    fn inspect(&mut self) -> Result<Option<u8>, ReadError> {
+        if self.position >= self.input.len() {
+            return Ok(None);
+        }
+        self.provision
+            .work(WorkKind::InputScan, 1)
+            .map_err(ReadError::from)?;
+        Ok(self.peek())
+    }
+
     /// The fault for the byte at the current position: unexpected, or the end.
     fn unexpected(&self) -> ReadError {
         let kind = if self.position < self.input.len() {
@@ -1992,20 +2257,21 @@ impl<'i, 'r, B: Builder> Parser<'i, 'r, B> {
         self.malformed(self.position, kind)
     }
 
-    fn skip_whitespace(&mut self) {
-        while matches!(self.peek(), Some(b' ' | b'\t' | b'\n' | b'\r')) {
+    fn skip_whitespace(&mut self) -> Result<(), ReadError> {
+        while matches!(self.inspect()?, Some(b' ' | b'\t' | b'\n' | b'\r')) {
             self.position += 1;
         }
+        Ok(())
     }
 
     /// Read the whole input; the root's node id.
     fn run(&mut self) -> Result<usize, ReadError> {
         let mut expect = Expect::Value;
         let root = loop {
-            self.skip_whitespace();
+            self.skip_whitespace()?;
             expect = match expect {
                 Expect::Value | Expect::ValueOrEnd => {
-                    if expect == Expect::ValueOrEnd && self.peek() == Some(b']') {
+                    if expect == Expect::ValueOrEnd && self.inspect()? == Some(b']') {
                         self.position += 1;
                         let id = self.close(false)?;
                         self.complete(id)?
@@ -2014,7 +2280,7 @@ impl<'i, 'r, B: Builder> Parser<'i, 'r, B> {
                     }
                 }
                 Expect::NameOrEnd | Expect::Name => {
-                    if expect == Expect::NameOrEnd && self.peek() == Some(b'}') {
+                    if expect == Expect::NameOrEnd && self.inspect()? == Some(b'}') {
                         self.position += 1;
                         let id = self.close(true)?;
                         self.complete(id)?
@@ -2028,14 +2294,10 @@ impl<'i, 'r, B: Builder> Parser<'i, 'r, B> {
                         break self.builder.node_count().checked_sub(1);
                     };
                     let object = open.object;
-                    match self.peek() {
+                    match self.inspect()? {
                         Some(b',') => {
                             self.position += 1;
-                            if object {
-                                Expect::Name
-                            } else {
-                                Expect::Value
-                            }
+                            if object { Expect::Name } else { Expect::Value }
                         }
                         Some(b']') if !object => {
                             self.position += 1;
@@ -2052,7 +2314,7 @@ impl<'i, 'r, B: Builder> Parser<'i, 'r, B> {
                 }
             };
         };
-        self.skip_whitespace();
+        self.skip_whitespace()?;
         if self.position < self.input.len() {
             return Err(self.malformed(self.position, Malformed::TrailingContent));
         }
@@ -2064,7 +2326,7 @@ impl<'i, 'r, B: Builder> Parser<'i, 'r, B> {
     /// Read the value starting at the current position.
     fn value(&mut self) -> Result<Expect, ReadError> {
         let start = self.position;
-        let Some(byte) = self.peek() else {
+        let Some(byte) = self.inspect()? else {
             return Err(self.unexpected());
         };
         let slot = match byte {
@@ -2073,6 +2335,12 @@ impl<'i, 'r, B: Builder> Parser<'i, 'r, B> {
                 let object = byte == b'{';
                 self.provision
                     .grow(&mut self.stack, 1)
+                    .map_err(ReadError::from)?;
+                self.provision
+                    .initialized(
+                        InitializedKind::ReaderScratch,
+                        core::mem::size_of::<OpenContainer>(),
+                    )
                     .map_err(ReadError::from)?;
                 self.stack.push(OpenContainer {
                     object,
@@ -2097,8 +2365,17 @@ impl<'i, 'r, B: Builder> Parser<'i, 'r, B> {
 
     fn literal(&mut self, word: &str, slot: Slot) -> Result<Slot, ReadError> {
         let end = self.position.saturating_add(word.len());
-        if self.input.get(self.position..end) != Some(word.as_bytes()) {
-            return Err(self.malformed(self.position, Malformed::UnexpectedCharacter));
+        for (index, expected) in word.bytes().enumerate() {
+            let position = self.position.saturating_add(index);
+            if position >= self.input.len() {
+                return Err(self.malformed(self.position, Malformed::UnexpectedCharacter));
+            }
+            self.provision
+                .work(WorkKind::InputScan, 1)
+                .map_err(ReadError::from)?;
+            if self.input.get(position).copied() != Some(expected) {
+                return Err(self.malformed(self.position, Malformed::UnexpectedCharacter));
+            }
         }
         self.position = end;
         Ok(slot)
@@ -2129,13 +2406,13 @@ impl<'i, 'r, B: Builder> Parser<'i, 'r, B> {
 
     /// Read `"name"` and the `:` after it, for the innermost object.
     fn member_name(&mut self) -> Result<(), ReadError> {
-        if self.peek() != Some(b'"') {
+        if self.inspect()? != Some(b'"') {
             return Err(self.unexpected());
         }
         let offset = self.position;
         let name = self.string()?;
-        self.skip_whitespace();
-        if self.peek() != Some(b':') {
+        self.skip_whitespace()?;
+        if self.inspect()? != Some(b':') {
             return Err(self.unexpected());
         }
         self.position += 1;
@@ -2169,7 +2446,7 @@ impl<'i, 'r, B: Builder> Parser<'i, 'r, B> {
         let start = self.builder.text_len();
         loop {
             let run_start = self.position;
-            while let Some(byte) = self.peek() {
+            while let Some(byte) = self.inspect()? {
                 if byte == b'"' || byte == b'\\' || byte < 0x20 {
                     break;
                 }
@@ -2177,12 +2454,18 @@ impl<'i, 'r, B: Builder> Parser<'i, 'r, B> {
             }
             // The run stops at an ASCII byte or the end, so both ends are
             // character boundaries.
-            let run = self
-                .source
-                .get(run_start..self.position)
-                .unwrap_or_default();
+            let run_bytes = self.input.get(run_start..self.position).unwrap_or_default();
+            self.provision
+                .work(WorkKind::InputScan, run_bytes.len())
+                .map_err(ReadError::from)?;
+            let run = core::str::from_utf8(run_bytes).map_err(|error| {
+                self.malformed(
+                    run_start.saturating_add(error.valid_up_to()),
+                    Malformed::InvalidUtf8,
+                )
+            })?;
             self.append(run)?;
-            match self.peek() {
+            match self.inspect()? {
                 Some(b'"') => {
                     self.position += 1;
                     return Ok(Range {
@@ -2200,10 +2483,17 @@ impl<'i, 'r, B: Builder> Parser<'i, 'r, B> {
     /// Decode the escape at the current `\` into `text`.
     fn escape(&mut self) -> Result<(), ReadError> {
         let offset = self.position;
-        let Some(kind) = self.input.get(offset + 1).copied() else {
+        let Some(escape_offset) = offset
+            .checked_add(1)
+            .filter(|index| *index < self.input.len())
+        else {
             self.position = self.input.len();
             return Err(self.unexpected());
         };
+        self.provision
+            .work(WorkKind::InputScan, 1)
+            .map_err(ReadError::from)?;
+        let kind = self.input[escape_offset];
         self.position = offset + 2;
         let decoded = match kind {
             b'"' => '"',
@@ -2226,6 +2516,10 @@ impl<'i, 'r, B: Builder> Parser<'i, 'r, B> {
         let high = self.hex4(offset)?;
         let code = match high {
             0xD800..=0xDBFF => {
+                let remaining = self.input.len().saturating_sub(self.position).min(2);
+                self.provision
+                    .work(WorkKind::InputScan, remaining)
+                    .map_err(ReadError::from)?;
                 let paired = self.input.get(self.position..self.position + 2) == Some(b"\\u");
                 if !paired {
                     return Err(self.malformed(offset, Malformed::LoneSurrogate));
@@ -2246,13 +2540,17 @@ impl<'i, 'r, B: Builder> Parser<'i, 'r, B> {
 
     /// Four hex digits at the current position, for the escape at `offset`.
     fn hex4(&mut self, offset: usize) -> Result<u16, ReadError> {
-        let digits = self
-            .input
-            .get(self.position..self.position + 4)
-            .ok_or_else(|| self.malformed(offset, Malformed::InvalidEscape))?;
         let mut value: u16 = 0;
-        for digit in digits {
-            let nibble = char::from(*digit)
+        for index in 0..4 {
+            let position = self.position.saturating_add(index);
+            if position >= self.input.len() {
+                return Err(self.malformed(offset, Malformed::InvalidEscape));
+            }
+            self.provision
+                .work(WorkKind::InputScan, 1)
+                .map_err(ReadError::from)?;
+            let digit = self.input[position];
+            let nibble = char::from(digit)
                 .to_digit(16)
                 .ok_or_else(|| self.malformed(offset, Malformed::InvalidEscape))?;
             value = (value << 4) | u16::try_from(nibble).unwrap_or_default();
@@ -2265,32 +2563,44 @@ impl<'i, 'r, B: Builder> Parser<'i, 'r, B> {
     fn number(&mut self) -> Result<Slot, ReadError> {
         let start = self.position;
         let invalid = |parser: &Self| parser.malformed(start, Malformed::InvalidNumber);
-        if self.peek() == Some(b'-') {
+        if self.inspect()? == Some(b'-') {
             self.position += 1;
         }
-        match self.peek() {
+        match self.inspect()? {
             Some(b'0') => self.position += 1,
-            Some(b'1'..=b'9') => self.digits(),
+            Some(b'1'..=b'9') => self.digits()?,
             _ => return Err(invalid(self)),
         }
-        if self.peek() == Some(b'.') {
+        if self.inspect()? == Some(b'.') {
             self.position += 1;
-            if !matches!(self.peek(), Some(b'0'..=b'9')) {
+            if !matches!(self.inspect()?, Some(b'0'..=b'9')) {
                 return Err(invalid(self));
             }
-            self.digits();
+            self.digits()?;
         }
-        if matches!(self.peek(), Some(b'e' | b'E')) {
+        if matches!(self.inspect()?, Some(b'e' | b'E')) {
             self.position += 1;
-            if matches!(self.peek(), Some(b'+' | b'-')) {
+            if matches!(self.inspect()?, Some(b'+' | b'-')) {
                 self.position += 1;
             }
-            if !matches!(self.peek(), Some(b'0'..=b'9')) {
+            if !matches!(self.inspect()?, Some(b'0'..=b'9')) {
                 return Err(invalid(self));
             }
-            self.digits();
+            self.digits()?;
         }
-        let literal = self.source.get(start..self.position).unwrap_or_default();
+        let literal_bytes = self.input.get(start..self.position).unwrap_or_default();
+        self.provision
+            .work(WorkKind::InputScan, literal_bytes.len())
+            .map_err(ReadError::from)?;
+        let literal = core::str::from_utf8(literal_bytes).map_err(|error| {
+            self.malformed(
+                start.saturating_add(error.valid_up_to()),
+                Malformed::InvalidUtf8,
+            )
+        })?;
+        self.provision
+            .work(WorkKind::NumberParse, literal.len())
+            .map_err(ReadError::from)?;
         let value: f64 = literal.parse().map_err(|_| invalid(self))?;
         if !value.is_finite() {
             return Err(self.builder.number_out_of_range(
@@ -2308,10 +2618,11 @@ impl<'i, 'r, B: Builder> Parser<'i, 'r, B> {
         }))
     }
 
-    fn digits(&mut self) {
-        while matches!(self.peek(), Some(b'0'..=b'9')) {
+    fn digits(&mut self) -> Result<(), ReadError> {
+        while matches!(self.inspect()?, Some(b'0'..=b'9')) {
             self.position += 1;
         }
+        Ok(())
     }
 }
 
