@@ -287,3 +287,39 @@ fn unrepresentable_admitted_capacity_is_a_typed_allocation_refusal() {
         })
     ));
 }
+
+#[test]
+/// Trace: FR-002-AC-1, FR-002-AC-2, FR-002-AC-4
+fn proof_outlives_temporary_admission_and_can_share_its_original_owner() {
+    use quire_canonical::{CanonicalValue, Limits};
+    use std::sync::Arc;
+    fn assert_send_sync<T: Send + Sync>() {}
+    assert_send_sync::<CanonicalValue>();
+    let proof = {
+        let mut ledger = Ledger::default();
+        let mut remaining = TRANSITION.len();
+        let mut admission = |length: usize, capacity: usize, bytes: &[u8]| {
+            assert!(bytes.len() <= remaining);
+            remaining -= bytes.len();
+            append_admitted(length, capacity, bytes)
+        };
+        CanonicalValue::write_with_reservation(
+            Limits::new(1024),
+            &mut ledger,
+            &mut admission,
+            transition,
+        )
+        .unwrap()
+    };
+    let owner = Arc::new(proof);
+    let shared = Arc::clone(&owner);
+    assert!(Arc::ptr_eq(&owner, &shared));
+    drop(owner);
+    let mut bytes = Vec::new();
+    let mut writer = Writer::new(&mut bytes, Limits::new(1024));
+    writer.canonical_value(&shared).unwrap();
+    writer.finish().unwrap();
+    assert_eq!(bytes, TRANSITION);
+    let original = Arc::try_unwrap(shared).unwrap().into_bytes();
+    assert_eq!(original, TRANSITION);
+}

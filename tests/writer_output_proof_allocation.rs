@@ -148,4 +148,20 @@ fn physical_failure_and_native_payload_release_preserve_the_original_allocation(
     drop(retained);
     assert_eq!(RELEASED.with(Cell::get), 1);
     WATCHED.with(|watched| watched.set(std::ptr::null_mut()));
+
+    let value = CanonicalValue::write_with_reservation(
+        Limits::new(4),
+        &mut Permit,
+        &mut |_, _, _| Ok(TARGET),
+        |writer| writer.null(),
+    )
+    .unwrap();
+    let address = value.as_bytes().as_ptr();
+    COUNT.with(|count| count.set(Some(0)));
+    let original = value.into_bytes();
+    let release_allocations = COUNT.with(|count| count.replace(None));
+    assert_eq!(release_allocations, Some(0));
+    assert_eq!(original.as_ptr(), address);
+    assert_eq!(original.capacity(), TARGET);
+    assert_eq!(original.len(), 4);
 }

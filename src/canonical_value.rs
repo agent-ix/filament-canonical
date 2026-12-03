@@ -11,6 +11,10 @@ use crate::{read, to_vec, Error, Limits, ReadError, Reservation, Sink, Writer};
 /// Construct values with [`CanonicalValue::new`] or
 /// [`CanonicalValue::write_with_reservation`]. Its private bytes can then
 /// be embedded by a [`Writer`](crate::Writer) without another encoding pass.
+///
+/// The value owns its payload independently of construction-time admission
+/// borrows and is `Send` and `Sync`. `Clone` copies its payload; callers sharing
+/// proof should share this immutable owner rather than clone its bytes.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CanonicalValue {
     bytes: Vec<u8>,
@@ -135,6 +139,18 @@ impl CanonicalValue {
             return Err(CanonicalValueError::NotCanonical);
         }
         Ok(Self { bytes: canonical })
+    }
+
+    /// Release the original byte vector, surrendering its canonical proof.
+    ///
+    /// This moves the existing allocation without copying or initializing its
+    /// payload. Callers retaining reusable proof should keep this owner and
+    /// borrow [`CanonicalValue::as_bytes`] instead.
+    ///
+    /// Implements: FR-002-AC-2
+    #[must_use]
+    pub fn into_bytes(self) -> Vec<u8> {
+        self.bytes
     }
 
     /// The validated canonical bytes.
