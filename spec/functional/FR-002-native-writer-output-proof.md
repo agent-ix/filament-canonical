@@ -31,9 +31,11 @@ payload a second time merely to establish its canonical form.
   bytes held exclusively by the native output owner. Arbitrary bytes, public
   sink claims, addresses, equality, or guessed provenance shall not establish
   proof.
-- Retaining or borrowing completed output shall not parse, semantically encode,
-  allocate or copy its payload again merely to establish proof. Payload release
-  shall follow the existing owner; no second content table shall be introduced.
+- The native output owner shall retain and lend completed output without
+  parsing, semantically encoding, allocating or copying its payload again merely
+  to establish proof.
+- The native output owner shall release its payload through the existing
+  ownership lifecycle without introducing a second content table.
 - Embedding borrowed completed output shall use the existing writer's value
   event and byte-production path. Every actual outgoing write shall still
   perform and admit its original work, storage initialization and physical
