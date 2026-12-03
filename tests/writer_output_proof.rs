@@ -231,22 +231,40 @@ fn incomplete_refused_and_invalid_output_admission_never_publish_proof() {
     use quire_canonical::{CanonicalValue, Limits, ProtocolViolation};
     let mut ledger = Ledger::default();
     let incomplete = CanonicalValue::write_with_reservation(
-        Limits::new(1024), &mut ledger, &mut append_admitted,
+        Limits::new(1024),
+        &mut ledger,
+        &mut append_admitted,
         |writer| writer.begin_array(),
     );
-    assert!(matches!(incomplete, Err(Error::Protocol(ProtocolViolation::Incomplete))));
+    assert!(matches!(
+        incomplete,
+        Err(Error::Protocol(ProtocolViolation::Incomplete))
+    ));
     let refused = CanonicalValue::write_with_reservation(
-        Limits::new(0), &mut ledger, &mut append_admitted,
-        |writer| { assert!(writer.null().is_err()); Ok(()) },
+        Limits::new(0),
+        &mut ledger,
+        &mut append_admitted,
+        |writer| {
+            assert!(writer.null().is_err());
+            Ok(())
+        },
     );
-    assert!(matches!(refused, Err(Error::Protocol(ProtocolViolation::AfterRefusal))));
+    assert!(matches!(
+        refused,
+        Err(Error::Protocol(ProtocolViolation::AfterRefusal))
+    ));
     let invalid = CanonicalValue::write_with_reservation(
-        Limits::new(1024), &mut ledger, &mut |_, _, _| Ok(0),
+        Limits::new(1024),
+        &mut ledger,
+        &mut |_, _, _| Ok(0),
         |writer| writer.null(),
     );
-    assert!(matches!(invalid, Err(Error::Internal {
-        invariant: "output admission covers initialized bytes"
-    })));
+    assert!(matches!(
+        invalid,
+        Err(Error::Internal {
+            invariant: "output admission covers initialized bytes"
+        })
+    ));
 }
 
 #[test]
@@ -255,8 +273,15 @@ fn unrepresentable_admitted_capacity_is_a_typed_allocation_refusal() {
     use quire_canonical::{CanonicalValue, Limits};
     let mut ledger = Ledger::default();
     let result = CanonicalValue::write_with_reservation(
-        Limits::new(4), &mut ledger, &mut |_, _, _| Ok(usize::MAX),
+        Limits::new(4),
+        &mut ledger,
+        &mut |_, _, _| Ok(usize::MAX),
         |writer| writer.null(),
     );
-    assert!(matches!(result, Err(Error::Allocation { requested: usize::MAX })));
+    assert!(matches!(
+        result,
+        Err(Error::Allocation {
+            requested: usize::MAX
+        })
+    ));
 }

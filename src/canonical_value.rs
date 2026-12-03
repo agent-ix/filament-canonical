@@ -16,7 +16,6 @@ pub struct CanonicalValue {
     bytes: Vec<u8>,
 }
 
-
 /// Native output storage for [`CanonicalValue::write_with_reservation`].
 ///
 /// Only the native writer can access this destination during construction.
@@ -24,15 +23,21 @@ pub struct CanonicalValue {
 /// it cannot alter the bytes subsequently certified by the writer.
 pub struct CanonicalOutput<'a> {
     bytes: Vec<u8>,
-    admit: &'a mut dyn FnMut(usize, usize, &[u8]) -> Result<usize, Error>,
+    admit: AppendAdmission<'a>,
 }
+
+type AppendAdmission<'a> = &'a mut dyn FnMut(usize, usize, &[u8]) -> Result<usize, Error>;
 
 impl Sink for CanonicalOutput<'_> {
     /// Implements: FR-002-AC-1, FR-002-AC-2, FR-002-AC-3
     fn write_bytes(&mut self, bytes: &[u8]) -> Result<(), Error> {
-        let needed = self.bytes.len().checked_add(bytes.len()).ok_or(Error::Allocation {
-            requested: bytes.len(),
-        })?;
+        let needed = self
+            .bytes
+            .len()
+            .checked_add(bytes.len())
+            .ok_or(Error::Allocation {
+                requested: bytes.len(),
+            })?;
         let target = (self.admit)(self.bytes.len(), self.bytes.capacity(), bytes)?;
         if target < needed {
             return Err(Error::Internal {
@@ -40,7 +45,8 @@ impl Sink for CanonicalOutput<'_> {
             });
         }
         if target > self.bytes.capacity() {
-            self.bytes.try_reserve_exact(target - self.bytes.len())
+            self.bytes
+                .try_reserve_exact(target - self.bytes.len())
                 .map_err(|_| Error::Allocation { requested: target })?;
         }
         self.bytes.extend_from_slice(bytes);
@@ -95,14 +101,19 @@ impl CanonicalValue {
     pub fn write_with_reservation(
         limits: Limits,
         reservation: &mut dyn Reservation,
-        admit: &mut dyn FnMut(usize, usize, &[u8]) -> Result<usize, Error>,
+        admit: AppendAdmission<'_>,
         encode: impl FnOnce(&mut Writer<'_, CanonicalOutput<'_>>) -> Result<(), Error>,
     ) -> Result<Self, Error> {
-        let mut output = CanonicalOutput { bytes: Vec::new(), admit };
+        let mut output = CanonicalOutput {
+            bytes: Vec::new(),
+            admit,
+        };
         let mut writer = Writer::with_reservation(&mut output, limits, reservation);
         encode(&mut writer)?;
         writer.finish()?;
-        Ok(Self { bytes: output.bytes })
+        Ok(Self {
+            bytes: output.bytes,
+        })
     }
 
     /// Validate `bytes` as one complete canonical JSON value.

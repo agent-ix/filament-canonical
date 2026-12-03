@@ -5,7 +5,9 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
-use quire_canonical::{CanonicalValue, Error, Limits, Reservation, ReservationDenied, Sink, Writer};
+use quire_canonical::{
+    CanonicalValue, Error, Limits, Reservation, ReservationDenied, Sink, Writer,
+};
 
 thread_local! {
     static FAIL_NEXT: Cell<bool> = const { Cell::new(false) };
@@ -22,7 +24,10 @@ struct Allocator;
 unsafe impl GlobalAlloc for Allocator {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         let _ = COUNT.try_with(|count| count.set(count.get().map(|value| value + 1)));
-        if FAIL_NEXT.try_with(|flag| flag.replace(false)).unwrap_or(false) {
+        if FAIL_NEXT
+            .try_with(|flag| flag.replace(false))
+            .unwrap_or(false)
+        {
             let _ = FAILED_SIZE.try_with(|size| size.set(layout.size()));
             return std::ptr::null_mut();
         }
@@ -32,7 +37,10 @@ unsafe impl GlobalAlloc for Allocator {
 
     unsafe fn realloc(&self, pointer: *mut u8, layout: Layout, size: usize) -> *mut u8 {
         let _ = COUNT.try_with(|count| count.set(count.get().map(|value| value + 1)));
-        if FAIL_NEXT.try_with(|flag| flag.replace(false)).unwrap_or(false) {
+        if FAIL_NEXT
+            .try_with(|flag| flag.replace(false))
+            .unwrap_or(false)
+        {
             let _ = FAILED_SIZE.try_with(|failed| failed.set(size));
             return std::ptr::null_mut();
         }
@@ -41,7 +49,10 @@ unsafe impl GlobalAlloc for Allocator {
     }
 
     unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
-        if WATCHED.try_with(|watched| watched.get() == pointer).unwrap_or(false) {
+        if WATCHED
+            .try_with(|watched| watched.get() == pointer)
+            .unwrap_or(false)
+        {
             let _ = RELEASED.try_with(|released| released.set(released.get() + 1));
         }
         // SAFETY: the caller supplies the original pointer and layout.
@@ -54,7 +65,9 @@ static ALLOCATOR: Allocator = Allocator;
 
 struct Permit;
 impl Reservation for Permit {
-    fn reserve(&mut self, _: usize) -> Result<(), ReservationDenied> { Ok(()) }
+    fn reserve(&mut self, _: usize) -> Result<(), ReservationDenied> {
+        Ok(())
+    }
 }
 
 #[test]
@@ -63,14 +76,17 @@ fn physical_failure_and_native_payload_release_preserve_the_original_allocation(
     const TARGET: usize = 128;
     let mut calls = 0;
     let error = CanonicalValue::write_with_reservation(
-        Limits::new(4), &mut Permit,
+        Limits::new(4),
+        &mut Permit,
         &mut |length, capacity, bytes| {
             assert_eq!((length, capacity, bytes), (0, 0, b"null".as_slice()));
             calls += 1;
             FAIL_NEXT.with(|flag| flag.set(true));
             Ok(TARGET)
-        }, |writer| writer.null(),
-    ).unwrap_err();
+        },
+        |writer| writer.null(),
+    )
+    .unwrap_err();
     assert!(matches!(error, Error::Allocation { requested: TARGET }));
     assert_eq!(FAILED_SIZE.with(Cell::get), TARGET);
     assert_eq!(calls, 1);
@@ -78,16 +94,23 @@ fn physical_failure_and_native_payload_release_preserve_the_original_allocation(
 
     let mut initialized = 0;
     let value = CanonicalValue::write_with_reservation(
-        Limits::new(4), &mut Permit,
+        Limits::new(4),
+        &mut Permit,
         &mut |length, capacity, bytes| {
             assert_eq!((length, capacity), (0, 0));
             initialized += bytes.len();
             COUNT.with(|count| count.set(Some(0)));
             Ok(TARGET)
-        }, |writer| writer.null(),
-    ).unwrap();
+        },
+        |writer| writer.null(),
+    )
+    .unwrap();
     let allocations = COUNT.with(|count| count.replace(None));
-    assert_eq!(allocations, Some(1), "proof adds no second payload allocation");
+    assert_eq!(
+        allocations,
+        Some(1),
+        "proof adds no second payload allocation"
+    );
     assert_eq!(value.as_bytes(), b"null");
     assert_eq!(initialized, 4, "spare capacity is not initialized payload");
     struct Outgoing(usize);
@@ -106,8 +129,15 @@ fn physical_failure_and_native_payload_release_preserve_the_original_allocation(
         assert_eq!(writer.finish().unwrap(), 4);
     }
     let reuse_allocations = COUNT.with(|count| count.replace(None));
-    assert_eq!(reuse_allocations, Some(0), "borrowed embedding creates no source payload");
-    assert_eq!(outgoing.0, 12, "every outgoing write still reaches its original sink");
+    assert_eq!(
+        reuse_allocations,
+        Some(0),
+        "borrowed embedding creates no source payload"
+    );
+    assert_eq!(
+        outgoing.0, 12,
+        "every outgoing write still reaches its original sink"
+    );
     WATCHED.with(|watched| watched.set(value.as_bytes().as_ptr().cast_mut()));
     let retained = value;
     for _ in 0..3 {
