@@ -36,6 +36,11 @@ payload a second time merely to establish its canonical form.
   to establish proof.
 - The native output owner shall release its payload through the existing
   ownership lifecycle without introducing a second content table.
+- The completed native value shall outlive the temporary admission, budget,
+  reservation and cancellation borrows and retain the Send and Sync properties
+  needed by shared model states.
+- The completed native value shall allow consuming conversion back to its
+  original byte vector without copying, surrendering the proof on that route.
 - Embedding borrowed completed output shall use the existing writer's value
   event and byte-production path. Every actual outgoing write shall still
   perform and admit its original work, storage initialization and physical
@@ -51,7 +56,7 @@ payload a second time merely to establish its canonical form.
 | ID | Criteria | Verification |
 |----|----------|--------------|
 | FR-002-AC-1 | A native transition-shaped write containing Unicode and escaped text yields reusable proof; repeated borrowed embedding produces the same bytes as the existing owned-value route, without a second source parse, semantic encode or payload initialization for proof, while actual outgoing writes remain observable. | Test |
-| FR-002-AC-2 | Retention, borrowing and release preserve the original payload allocation and exclusive ownership; no payload clone, second content table, arbitrary-byte constructor or public sink claim can establish proof. | Test |
+| FR-002-AC-2 | Retention, borrowing and release preserve the original payload allocation and exclusive ownership across temporary admission borrows, shared immutable use and consuming release to the original vector; no payload clone, second content table, arbitrary-byte constructor or public sink claim can establish proof. | Test |
 | FR-002-AC-3 | Zero, exact and one-short output and storage allowances, original caller cancellation and injected physical allocation failures preserve the first cause, spent event prefix, requested physical size and encoded limit; scratch, retained initialization and spare capacity remain distinguishable. | Test |
 | FR-002-AC-4 | Malformed and noncanonical untrusted input remains refused and legacy writer and owned-value behavior remains compatible; the native owner can be used with caller-controlled per-write admission without a parser, encoder, certificate shortcut or default allowance. | Test |
 
