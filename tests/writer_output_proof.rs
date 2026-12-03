@@ -2,12 +2,14 @@
 // Copyright (C) 2026 Agent-IX
 //! Native writer-output proof, ownership and caller admission.
 
-use quire_canonical::{Error, Reservation, ReservationDenied, ReservationRequest, Sink, Writer};
+use quire_canonical::{
+    CanonicalOutput, Error, Reservation, ReservationDenied, ReservationRequest, Writer,
+};
 
 const TRANSITION: &[u8] =
     "{\"action\":\"move\\n\\\"east\\\"\",\"state\":[\"😀\",\"é\",3],\"target\":true}".as_bytes();
 
-fn transition<S: Sink + ?Sized>(writer: &mut Writer<'_, S>) -> Result<(), Error> {
+fn transition(writer: &mut Writer<'_, CanonicalOutput<'_>>) -> Result<(), Error> {
     writer.begin_object()?;
     writer.name("target")?;
     writer.bool(true)?;
@@ -62,7 +64,7 @@ fn native_output_is_retained_and_repeatedly_borrowed_without_source_admission() 
         Limits::new(TRANSITION.len() as u64),
         &mut ledger,
         &mut admit,
-        |writer| transition(writer),
+        transition,
     )
     .unwrap();
     assert_eq!(source.as_bytes(), TRANSITION);
@@ -120,7 +122,7 @@ fn every_original_writer_denial_preserves_the_prefix_and_publishes_no_proof() {
         Limits::new(1024),
         &mut allowed,
         &mut append_admitted,
-        |writer| transition(writer),
+        transition,
     )
     .unwrap();
     for denied_at in 0..allowed.events.len() {
@@ -137,7 +139,7 @@ fn every_original_writer_denial_preserves_the_prefix_and_publishes_no_proof() {
             Limits::new(1024),
             &mut denied,
             &mut admit,
-            |writer| transition(writer),
+            transition,
         )
         .unwrap_err();
         match allowed.events[denied_at] {
@@ -167,7 +169,7 @@ fn output_and_retained_storage_limits_keep_the_original_first_refusal() {
             Limits::new(limit as u64),
             &mut ledger,
             &mut admit,
-            |writer| transition(writer),
+            transition,
         );
         if limit == TRANSITION.len() {
             assert_eq!(result.unwrap().as_bytes(), TRANSITION);
@@ -195,7 +197,7 @@ fn output_and_retained_storage_limits_keep_the_original_first_refusal() {
             Limits::new(1024),
             &mut ledger,
             &mut admit,
-            |writer| transition(writer),
+            transition,
         );
         if storage == TRANSITION.len() {
             assert_eq!(result.unwrap().as_bytes(), TRANSITION);
@@ -215,7 +217,7 @@ fn output_and_retained_storage_limits_keep_the_original_first_refusal() {
                 invariant: "original cancellation",
             })
         },
-        |writer| transition(writer),
+        transition,
     );
     assert!(matches!(
         result,
