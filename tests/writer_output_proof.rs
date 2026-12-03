@@ -4,7 +4,8 @@
 
 use quire_canonical::{Error, Reservation, ReservationDenied, ReservationRequest, Sink, Writer};
 
-const TRANSITION: &[u8] = "{\"action\":\"move\\n\\\"east\\\"\",\"state\":[\"😀\",\"é\",3],\"target\":true}".as_bytes();
+const TRANSITION: &[u8] =
+    "{\"action\":\"move\\n\\\"east\\\"\",\"state\":[\"😀\",\"é\",3],\"target\":true}".as_bytes();
 
 fn transition<S: Sink + ?Sized>(writer: &mut Writer<'_, S>) -> Result<(), Error> {
     writer.begin_object()?;
@@ -58,8 +59,12 @@ fn native_output_is_retained_and_repeatedly_borrowed_without_source_admission() 
         append_admitted(length, capacity, bytes)
     };
     let source = CanonicalValue::write_with_reservation(
-        Limits::new(TRANSITION.len() as u64), &mut ledger, &mut admit, transition,
-    ).unwrap();
+        Limits::new(TRANSITION.len() as u64),
+        &mut ledger,
+        &mut admit,
+        |writer| transition(writer),
+    )
+    .unwrap();
     assert_eq!(source.as_bytes(), TRANSITION);
     assert_eq!(output_initialization, TRANSITION.len());
     let original_address = source.as_bytes().as_ptr();
@@ -70,22 +75,39 @@ fn native_output_is_retained_and_repeatedly_borrowed_without_source_admission() 
     let mut expected = Vec::new();
     let mut writer = Writer::new(&mut expected, Limits::new(1024));
     writer.begin_array().unwrap();
-    for _ in 0..3 { writer.canonical_value(&validated).unwrap(); }
+    for _ in 0..3 {
+        writer.canonical_value(&validated).unwrap();
+    }
     writer.end_array().unwrap();
     writer.finish().unwrap();
     let mut actual = Vec::new();
     let mut outgoing = Ledger::default();
     let mut writer = Writer::with_reservation(&mut actual, Limits::new(1024), &mut outgoing);
     writer.begin_array().unwrap();
-    for _ in 0..3 { writer.canonical_value(&retained).unwrap(); }
+    for _ in 0..3 {
+        writer.canonical_value(&retained).unwrap();
+    }
     writer.end_array().unwrap();
     writer.finish().unwrap();
     assert_eq!(actual, expected);
-    assert_eq!(ledger.events, admitted_events, "borrowing never re-enters the source ledger");
-    assert!(outgoing.events.iter().any(|event| matches!(event,
-        ReservationRequest::Work { kind: WorkKind::WriterVisit, .. })));
-    assert!(!ledger.events.iter().any(|event| matches!(event,
-        ReservationRequest::Work { kind: WorkKind::InputScan | WorkKind::DocumentVisit, .. })));
+    assert_eq!(
+        ledger.events, admitted_events,
+        "borrowing never re-enters the source ledger"
+    );
+    assert!(outgoing.events.iter().any(|event| matches!(
+        event,
+        ReservationRequest::Work {
+            kind: WorkKind::WriterVisit,
+            ..
+        }
+    )));
+    assert!(!ledger.events.iter().any(|event| matches!(
+        event,
+        ReservationRequest::Work {
+            kind: WorkKind::InputScan | WorkKind::DocumentVisit,
+            ..
+        }
+    )));
     assert_eq!(retained.as_bytes().as_ptr(), original_address);
 }
 
@@ -94,21 +116,36 @@ fn native_output_is_retained_and_repeatedly_borrowed_without_source_admission() 
 fn every_original_writer_denial_preserves_the_prefix_and_publishes_no_proof() {
     use quire_canonical::{CanonicalValue, Limits};
     let mut allowed = Ledger::default();
-    CanonicalValue::write_with_reservation(Limits::new(1024), &mut allowed,
-        &mut append_admitted, transition).unwrap();
+    CanonicalValue::write_with_reservation(
+        Limits::new(1024),
+        &mut allowed,
+        &mut append_admitted,
+        |writer| transition(writer),
+    )
+    .unwrap();
     for denied_at in 0..allowed.events.len() {
-        let mut denied = Ledger { deny_at: Some(denied_at), ..Ledger::default() };
+        let mut denied = Ledger {
+            deny_at: Some(denied_at),
+            ..Ledger::default()
+        };
         let mut output_calls = 0;
         let mut admit = |length, capacity, bytes: &[u8]| {
             output_calls += 1;
             append_admitted(length, capacity, bytes)
         };
-        let error = CanonicalValue::write_with_reservation(Limits::new(1024), &mut denied,
-            &mut admit, transition).unwrap_err();
+        let error = CanonicalValue::write_with_reservation(
+            Limits::new(1024),
+            &mut denied,
+            &mut admit,
+            |writer| transition(writer),
+        )
+        .unwrap_err();
         match allowed.events[denied_at] {
             ReservationRequest::Capacity { bytes } => assert!(matches!(error,
                 Error::ReservationDenied { requested } if requested == bytes)),
-            request => assert!(matches!(error, Error::AdmissionDenied { request: actual } if actual == request)),
+            request => assert!(
+                matches!(error, Error::AdmissionDenied { request: actual } if actual == request)
+            ),
         }
         assert_eq!(denied.events, allowed.events[..=denied_at]);
         assert_eq!(output_calls, 0);
@@ -126,13 +163,19 @@ fn output_and_retained_storage_limits_keep_the_original_first_refusal() {
             calls += 1;
             append_admitted(length, capacity, bytes)
         };
-        let result = CanonicalValue::write_with_reservation(Limits::new(limit as u64),
-            &mut ledger, &mut admit, transition);
+        let result = CanonicalValue::write_with_reservation(
+            Limits::new(limit as u64),
+            &mut ledger,
+            &mut admit,
+            |writer| transition(writer),
+        );
         if limit == TRANSITION.len() {
             assert_eq!(result.unwrap().as_bytes(), TRANSITION);
             assert_eq!(calls, 1);
         } else {
-            assert!(matches!(result, Err(Error::Limit(found)) if found.kind == LimitKind::CanonicalBytes && found.bound == limit as u64));
+            assert!(
+                matches!(result, Err(Error::Limit(found)) if found.kind == LimitKind::CanonicalBytes && found.bound == limit as u64)
+            );
             assert_eq!(calls, 0);
         }
     }
@@ -142,21 +185,42 @@ fn output_and_retained_storage_limits_keep_the_original_first_refusal() {
         let mut admit = |length, capacity, bytes: &[u8]| {
             prefix += 1;
             if length + bytes.len() > storage {
-                return Err(Error::ReservationDenied { requested: bytes.len() });
+                return Err(Error::ReservationDenied {
+                    requested: bytes.len(),
+                });
             }
             append_admitted(length, capacity, bytes)
         };
-        let result = CanonicalValue::write_with_reservation(Limits::new(1024),
-            &mut ledger, &mut admit, transition);
+        let result = CanonicalValue::write_with_reservation(
+            Limits::new(1024),
+            &mut ledger,
+            &mut admit,
+            |writer| transition(writer),
+        );
         if storage == TRANSITION.len() {
             assert_eq!(result.unwrap().as_bytes(), TRANSITION);
         } else {
-            assert!(matches!(result, Err(Error::ReservationDenied { requested }) if requested == TRANSITION.len()));
+            assert!(
+                matches!(result, Err(Error::ReservationDenied { requested }) if requested == TRANSITION.len())
+            );
         }
         assert_eq!(prefix, 1);
     }
     let mut ledger = Ledger::default();
-    let result = CanonicalValue::write_with_reservation(Limits::new(1024), &mut ledger,
-        &mut |_, _, _| Err(Error::Internal { invariant: "original cancellation" }), transition);
-    assert!(matches!(result, Err(Error::Internal { invariant: "original cancellation" })));
+    let result = CanonicalValue::write_with_reservation(
+        Limits::new(1024),
+        &mut ledger,
+        &mut |_, _, _| {
+            Err(Error::Internal {
+                invariant: "original cancellation",
+            })
+        },
+        |writer| transition(writer),
+    );
+    assert!(matches!(
+        result,
+        Err(Error::Internal {
+            invariant: "original cancellation"
+        })
+    ));
 }
