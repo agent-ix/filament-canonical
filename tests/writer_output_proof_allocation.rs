@@ -12,6 +12,7 @@ thread_local! {
     static FAILED_SIZE: Cell<usize> = const { Cell::new(0) };
     static WATCHED: Cell<*mut u8> = const { Cell::new(std::ptr::null_mut()) };
     static RELEASED: Cell<usize> = const { Cell::new(0) };
+    static COUNT: Cell<Option<usize>> = const { Cell::new(None) };
 }
 
 struct Allocator;
@@ -20,6 +21,7 @@ struct Allocator;
 // failure contract and is enabled only for the next native output growth.
 unsafe impl GlobalAlloc for Allocator {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        let _ = COUNT.try_with(|count| count.set(count.get().map(|value| value + 1)));
         if FAIL_NEXT.try_with(|flag| flag.replace(false)).unwrap_or(false) {
             let _ = FAILED_SIZE.try_with(|size| size.set(layout.size()));
             return std::ptr::null_mut();
@@ -29,6 +31,7 @@ unsafe impl GlobalAlloc for Allocator {
     }
 
     unsafe fn realloc(&self, pointer: *mut u8, layout: Layout, size: usize) -> *mut u8 {
+        let _ = COUNT.try_with(|count| count.set(count.get().map(|value| value + 1)));
         if FAIL_NEXT.try_with(|flag| flag.replace(false)).unwrap_or(false) {
             let _ = FAILED_SIZE.try_with(|failed| failed.set(size));
             return std::ptr::null_mut();
@@ -79,9 +82,12 @@ fn physical_failure_and_native_payload_release_preserve_the_original_allocation(
         &mut |length, capacity, bytes| {
             assert_eq!((length, capacity), (0, 0));
             initialized += bytes.len();
+            COUNT.with(|count| count.set(Some(0)));
             Ok(TARGET)
         }, |writer| writer.null(),
     ).unwrap();
+    let allocations = COUNT.with(|count| count.replace(None));
+    assert_eq!(allocations, Some(1), "proof adds no second payload allocation");
     assert_eq!(value.as_bytes(), b"null");
     assert_eq!(initialized, 4, "spare capacity is not initialized payload");
     WATCHED.with(|watched| watched.set(value.as_bytes().as_ptr().cast_mut()));

@@ -224,3 +224,27 @@ fn output_and_retained_storage_limits_keep_the_original_first_refusal() {
         })
     ));
 }
+
+#[test]
+/// Trace: FR-002-AC-2, FR-002-AC-3, FR-002-AC-4
+fn incomplete_refused_and_invalid_output_admission_never_publish_proof() {
+    use quire_canonical::{CanonicalValue, Limits, ProtocolViolation};
+    let mut ledger = Ledger::default();
+    let incomplete = CanonicalValue::write_with_reservation(
+        Limits::new(1024), &mut ledger, &mut append_admitted,
+        |writer| writer.begin_array(),
+    );
+    assert!(matches!(incomplete, Err(Error::Protocol(ProtocolViolation::Incomplete))));
+    let refused = CanonicalValue::write_with_reservation(
+        Limits::new(0), &mut ledger, &mut append_admitted,
+        |writer| { assert!(writer.null().is_err()); Ok(()) },
+    );
+    assert!(matches!(refused, Err(Error::Protocol(ProtocolViolation::AfterRefusal))));
+    let invalid = CanonicalValue::write_with_reservation(
+        Limits::new(1024), &mut ledger, &mut |_, _, _| Ok(0),
+        |writer| writer.null(),
+    );
+    assert!(matches!(invalid, Err(Error::Internal {
+        invariant: "output admission covers initialized bytes"
+    })));
+}
