@@ -248,3 +248,15 @@ fn incomplete_refused_and_invalid_output_admission_never_publish_proof() {
         invariant: "output admission covers initialized bytes"
     })));
 }
+
+#[test]
+/// Trace: FR-002-AC-3
+fn unrepresentable_admitted_capacity_is_a_typed_allocation_refusal() {
+    use quire_canonical::{CanonicalValue, Limits};
+    let mut ledger = Ledger::default();
+    let result = CanonicalValue::write_with_reservation(
+        Limits::new(4), &mut ledger, &mut |_, _, _| Ok(usize::MAX),
+        |writer| writer.null(),
+    );
+    assert!(matches!(result, Err(Error::Allocation { requested: usize::MAX })));
+}

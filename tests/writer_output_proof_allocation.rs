@@ -5,7 +5,7 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
-use quire_canonical::{CanonicalValue, Error, Limits, Reservation, ReservationDenied};
+use quire_canonical::{CanonicalValue, Error, Limits, Reservation, ReservationDenied, Sink, Writer};
 
 thread_local! {
     static FAIL_NEXT: Cell<bool> = const { Cell::new(false) };
@@ -90,6 +90,24 @@ fn physical_failure_and_native_payload_release_preserve_the_original_allocation(
     assert_eq!(allocations, Some(1), "proof adds no second payload allocation");
     assert_eq!(value.as_bytes(), b"null");
     assert_eq!(initialized, 4, "spare capacity is not initialized payload");
+    struct Outgoing(usize);
+    impl Sink for Outgoing {
+        fn write_bytes(&mut self, bytes: &[u8]) -> Result<(), Error> {
+            assert_eq!(bytes, b"null");
+            self.0 += bytes.len();
+            Ok(())
+        }
+    }
+    let mut outgoing = Outgoing(0);
+    COUNT.with(|count| count.set(Some(0)));
+    for _ in 0..3 {
+        let mut writer = Writer::new(&mut outgoing, Limits::new(4));
+        writer.canonical_value(&value).unwrap();
+        assert_eq!(writer.finish().unwrap(), 4);
+    }
+    let reuse_allocations = COUNT.with(|count| count.replace(None));
+    assert_eq!(reuse_allocations, Some(0), "borrowed embedding creates no source payload");
+    assert_eq!(outgoing.0, 12, "every outgoing write still reaches its original sink");
     WATCHED.with(|watched| watched.set(value.as_bytes().as_ptr().cast_mut()));
     let retained = value;
     for _ in 0..3 {
