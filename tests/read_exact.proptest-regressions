@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc ba0ea2c8027f0923986d2ff4da6905cfcf33d6e08d6f53b4f1663166515dcb88 # shrinks to value = Object([("a", Null)]), spaced = false
+cc 20dc4d31e68bd04b7390bd31733a047290d4c28b6b36a72180554f9d60ddd75a # shrinks to value = Array([Null, Array([Number("12"), Null, Null])]), mutations = [Insert(0.3825557248991113, 44)]

@@ -12,7 +12,7 @@ use alloc::vec::Vec;
 
 use serde_json::{map, Number, Value};
 
-use crate::{Encode, Error, Sink, Writer};
+use crate::{Encode, Error, InitializedKind, Sink, Writer};
 
 /// An open array or object of the walk: its elements or members not yet
 /// pushed.
@@ -89,6 +89,10 @@ impl Encode for Value {
                 }
             };
             if let Some(open) = open {
+                writer.admit_initialized(
+                    InitializedKind::EncodeTask,
+                    core::mem::size_of::<Open<'_>>(),
+                )?;
                 writer.reserve_list(&mut stack, 1)?;
                 stack.push(open);
             }
