@@ -1,6 +1,6 @@
 name: Release
 
-# Cuts a `quire-canonical-vX.Y.Z` git tag after this repo's own test+lint gate
+# Cuts a `filament-canonical-vX.Y.Z` git tag after this repo's own test+lint gate
 # passes at the requested version. Modeled on filament-core-data's
 # `schema-release.yml` pattern, adapted for this repo:
 #
@@ -8,7 +8,7 @@ name: Release
 #   crates.io; a git tag is the release artifact, the same way FCD's workflow
 #   treats its tag as "the record, not the trigger" for a publish step. There
 #   is no `cargo publish` job here because there is nothing to publish to.
-# - The tag is package-prefixed (`quire-canonical-vX.Y.Z`), matching FCD's
+# - The tag is package-prefixed (`filament-canonical-vX.Y.Z`), matching FCD's
 #   `semantic-schema-v0.1.0` naming and for the same reason FCD documents: a
 #   bare `vX.Y.Z` tag cannot say which package moved once a second
 #   independently versioned package exists in this repo.
@@ -79,7 +79,7 @@ jobs:
       - name: Tag, or no-op if already tagged
         run: |
           set -e
-          TAG="quire-canonical-v${{ inputs.version }}"
+          TAG="filament-canonical-v${{ inputs.version }}"
           if git ls-remote --exit-code --tags origin "refs/tags/$TAG" > /dev/null 2>&1; then
             echo "Already tagged: $TAG"
             exit 0
@@ -93,5 +93,5 @@ jobs:
         run: |
           {
             echo "### Tagged"
-            echo "- Tag: \`quire-canonical-v${{ inputs.version }}\`"
+            echo "- Tag: \`filament-canonical-v${{ inputs.version }}\`"
           } >> "$GITHUB_STEP_SUMMARY"
