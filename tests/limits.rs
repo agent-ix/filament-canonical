@@ -6,7 +6,7 @@
 //! The byte limits are the only limits (QSL FR-259, ADR-030 D-4.5), and every
 //! heap stack the crate grows is bounded by one of them.
 
-use quire_canonical::{
+use filament_canonical::{
     encode, read, sha256, to_vec, Error, FixedShape, LimitExceeded, LimitKind, Limits, Malformed,
     ReadError, Writer,
 };

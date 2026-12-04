@@ -11,7 +11,7 @@
 
 #![cfg(feature = "serde_json")]
 
-use quire_canonical::{
+use filament_canonical::{
     drop_value, read, sha256, to_vec, Error, FixedShape, LimitExceeded, LimitKind, Limits,
 };
 use serde::Serialize;

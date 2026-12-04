@@ -9,11 +9,11 @@
 //! The sizes in the formula are those of a 64-bit target.
 #![cfg(target_pointer_width = "64")]
 
-use proptest::prelude::*;
-use quire_canonical::{
+use filament_canonical::{
     read, read_exact_with_reservation, read_with_reservation, Document, LimitKind, Malformed, Node,
     NodeRef, ReadError, Reservation, ReservationDenied,
 };
+use proptest::prelude::*;
 
 /// Records every request, in order, and denies the one at `deny`.
 #[derive(Default)]

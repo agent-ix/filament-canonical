@@ -5,7 +5,7 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
-use quire_canonical::{
+use filament_canonical::{
     CanonicalValue, Error, Limits, Reservation, ReservationDenied, Sink, Writer,
 };
 

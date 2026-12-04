@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Agent-IX
 //! Native writer-output proof, ownership and caller admission.
 
-use quire_canonical::{
+use filament_canonical::{
     CanonicalOutput, Error, Reservation, ReservationDenied, ReservationRequest, Writer,
 };
 
@@ -53,7 +53,7 @@ fn append_admitted(length: usize, capacity: usize, bytes: &[u8]) -> Result<usize
 #[test]
 /// Trace: FR-002-AC-1, FR-002-AC-2, FR-002-AC-4
 fn native_output_is_retained_and_repeatedly_borrowed_without_source_admission() {
-    use quire_canonical::{CanonicalValue, Limits, WorkKind};
+    use filament_canonical::{CanonicalValue, Limits, WorkKind};
     let mut ledger = Ledger::default();
     let mut output_initialization = 0;
     let mut admit = |length, capacity, bytes: &[u8]| {
@@ -116,7 +116,7 @@ fn native_output_is_retained_and_repeatedly_borrowed_without_source_admission() 
 #[test]
 /// Trace: FR-002-AC-3
 fn every_original_writer_denial_preserves_the_prefix_and_publishes_no_proof() {
-    use quire_canonical::{CanonicalValue, Limits};
+    use filament_canonical::{CanonicalValue, Limits};
     let mut allowed = Ledger::default();
     CanonicalValue::write_with_reservation(
         Limits::new(1024),
@@ -157,7 +157,7 @@ fn every_original_writer_denial_preserves_the_prefix_and_publishes_no_proof() {
 #[test]
 /// Trace: FR-002-AC-3, FR-002-AC-4
 fn output_and_retained_storage_limits_keep_the_original_first_refusal() {
-    use quire_canonical::{CanonicalValue, LimitKind, Limits};
+    use filament_canonical::{CanonicalValue, LimitKind, Limits};
     for limit in [0, TRANSITION.len() - 1, TRANSITION.len()] {
         let mut ledger = Ledger::default();
         let mut calls = 0;
@@ -230,7 +230,7 @@ fn output_and_retained_storage_limits_keep_the_original_first_refusal() {
 #[test]
 /// Trace: FR-002-AC-2, FR-002-AC-3, FR-002-AC-4
 fn incomplete_refused_and_invalid_output_admission_never_publish_proof() {
-    use quire_canonical::{CanonicalValue, Limits, ProtocolViolation};
+    use filament_canonical::{CanonicalValue, Limits, ProtocolViolation};
     let mut ledger = Ledger::default();
     let incomplete = CanonicalValue::write_with_reservation(
         Limits::new(1024),
@@ -272,7 +272,7 @@ fn incomplete_refused_and_invalid_output_admission_never_publish_proof() {
 #[test]
 /// Trace: FR-002-AC-3
 fn unrepresentable_admitted_capacity_is_a_typed_allocation_refusal() {
-    use quire_canonical::{CanonicalValue, Limits};
+    use filament_canonical::{CanonicalValue, Limits};
     let mut ledger = Ledger::default();
     let result = CanonicalValue::write_with_reservation(
         Limits::new(4),
@@ -291,7 +291,7 @@ fn unrepresentable_admitted_capacity_is_a_typed_allocation_refusal() {
 #[test]
 /// Trace: FR-002-AC-1, FR-002-AC-2, FR-002-AC-4
 fn proof_outlives_temporary_admission_and_can_share_its_original_owner() {
-    use quire_canonical::{CanonicalValue, Limits};
+    use filament_canonical::{CanonicalValue, Limits};
     use std::sync::Arc;
     fn assert_send_sync<T: Send + Sync>() {}
     assert_send_sync::<CanonicalValue>();

@@ -12,11 +12,11 @@
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
-use proptest::prelude::*;
-use quire_canonical::{
+use filament_canonical::{
     encode_in_order_with_reservation, encode_with_reservation, read, Encode, Error, FixedShape,
     LimitKind, Limits, ProtocolViolation, Reservation, ReservationDenied, Sink, Writer,
 };
+use proptest::prelude::*;
 use serde::Serialize;
 
 /// A JSON value whose object members are kept in the order given.

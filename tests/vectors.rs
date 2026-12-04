@@ -19,8 +19,8 @@
 use std::collections::BTreeMap;
 
 #[cfg(feature = "std")]
-use quire_canonical::WriteSink;
-use quire_canonical::{encode, nest, read, sha256, to_vec, Document, Error, FixedShape, Limits};
+use filament_canonical::WriteSink;
+use filament_canonical::{encode, nest, read, sha256, to_vec, Document, Error, FixedShape, Limits};
 use serde::Serialize;
 use serde_json::Value;
 

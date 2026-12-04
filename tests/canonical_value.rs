@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Agent-IX
 
-use quire_canonical::{
+use filament_canonical::{
     CanonicalValue, CanonicalValueError, Error, Limits, ProtocolViolation, Reservation,
     ReservationDenied, Sink, Writer,
 };

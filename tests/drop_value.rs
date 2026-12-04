@@ -11,7 +11,7 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use quire_canonical::drop_value;
+use filament_canonical::drop_value;
 use serde_json::{Map, Value};
 
 const DEEP: usize = 100_000;

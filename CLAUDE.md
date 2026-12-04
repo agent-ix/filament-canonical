@@ -1,4 +1,4 @@
-# quire-canonical
+# filament-canonical
 
 Streaming RFC 8785 (JCS) canonical JSON writer that hashes as it encodes.
 
@@ -35,7 +35,7 @@ make ci             # fmt-check + lint + test + build-no-std + deny + docs
 
 ```
 src/lib.rs             # crate root
-quire-canonical-derive/ # #[derive(FixedShape)] proc-macro crate (workspace member)
+filament-canonical-derive/ # #[derive(FixedShape)] proc-macro crate (workspace member)
 tests/vectors.rs       # golden vectors (tests/vectors/jcs-vectors.json)
 tests/limits.rs        # byte limits and the heap stacks they bound
 tests/depth.rs         # 100,000-deep values on a 512 KiB stack

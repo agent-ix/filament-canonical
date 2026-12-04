@@ -11,7 +11,7 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use quire_canonical::{
+use filament_canonical::{
     read, read_bounded, read_with_reservation, to_vec, LimitKind, Limits, Malformed, ReadError,
     Reservation, ReservationDenied,
 };

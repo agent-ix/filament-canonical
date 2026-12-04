@@ -10,7 +10,7 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use quire_canonical::{read, sha256, to_vec, Limits, Writer};
+use filament_canonical::{read, sha256, to_vec, Limits, Writer};
 
 struct Counting;
 

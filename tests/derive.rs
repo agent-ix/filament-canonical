@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::Command;
 
-use quire_canonical::{to_vec, FixedShape, Limits};
+use filament_canonical::{to_vec, FixedShape, Limits};
 use serde::Serialize;
 
 const LIMITS: Limits = Limits::new(1 << 10);
@@ -105,7 +105,7 @@ publish = false
 [workspace]
 
 [dependencies]
-quire-canonical = {{ path = {crate_dir:?}, default-features = false }}
+filament-canonical = {{ path = {crate_dir:?}, default-features = false }}
 serde = {{ version = "1", default-features = false, features = ["derive", "alloc"] }}
 "#,
         crate_dir = env!("CARGO_MANIFEST_DIR"),
@@ -114,7 +114,7 @@ serde = {{ version = "1", default-features = false, features = ["derive", "alloc
     std::fs::write(
         source.join("lib.rs"),
         r#"
-use quire_canonical::{to_vec, FixedShape, Limits};
+use filament_canonical::{to_vec, FixedShape, Limits};
 
 #[derive(serde::Serialize, FixedShape)]
 pub struct List {

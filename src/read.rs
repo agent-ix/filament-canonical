@@ -1332,7 +1332,7 @@ pub fn read_with_reservation(
 ///   by that point, could have reached the refusal.
 ///
 /// ```
-/// use quire_canonical::{read, read_exact_with_reservation, Reservation, ReservationDenied};
+/// use filament_canonical::{read, read_exact_with_reservation, Reservation, ReservationDenied};
 ///
 /// struct Meter(Vec<usize>);
 /// impl Reservation for Meter {
@@ -1351,7 +1351,7 @@ pub fn read_with_reservation(
 /// // (2 * 8), child ids (2 * 4), sort buffer (2 * 8), members (2 * 12).
 /// assert_eq!(meter.0, [64, 5, 2 * 32, 5 * 8, 5, 2 * 8, 2 * 4, 2 * 8, 2 * 12]);
 /// assert_eq!(document.retained_bytes(), 5 + 5 * 8 + 5 + 2 * 4 + 2 * 12);
-/// # Ok::<(), quire_canonical::ReadError>(())
+/// # Ok::<(), filament_canonical::ReadError>(())
 /// ```
 ///
 /// # Errors

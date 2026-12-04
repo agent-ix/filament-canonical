@@ -227,4 +227,4 @@ double and gives the same bytes through a `Value` as through `read` (feature
 unification turns `float_roundtrip` on for every crate in a build that
 enables this feature). serde_json's own `Drop` for `Value` recurses once per
 level, so whoever owns a deep `Value` drops it with
-`quire_canonical::drop_value`, which uses a heap stack.
+`filament_canonical::drop_value`, which uses a heap stack.

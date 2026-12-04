@@ -190,7 +190,7 @@ impl Document {
     /// stack, whatever the depth. `self` is not changed.
     ///
     /// ```
-    /// use quire_canonical::{read, to_vec, Limits, Reservation, ReservationDenied};
+    /// use filament_canonical::{read, to_vec, Limits, Reservation, ReservationDenied};
     ///
     /// struct Count(usize);
     /// impl Reservation for Count {
@@ -215,7 +215,7 @@ impl Document {
     /// assert_eq!(charged.0, 2 + 8 * 3 + 3 + 4 + 12 + 8);
     /// # #[cfg(target_pointer_width = "64")]
     /// assert_eq!(payload.retained_bytes(), 2 + 8 * 3 + 3 + 4 + 12);
-    /// # Ok::<(), quire_canonical::ExtractError>(())
+    /// # Ok::<(), filament_canonical::ExtractError>(())
     /// ```
     ///
     /// # Errors

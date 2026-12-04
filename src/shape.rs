@@ -27,7 +27,7 @@ use crate::Sha256Digest;
 /// it:
 ///
 /// ```compile_fail,E0391
-/// use quire_canonical::{to_vec, FixedShape, Limits};
+/// use filament_canonical::{to_vec, FixedShape, Limits};
 ///
 /// #[derive(serde::Serialize, FixedShape)]
 /// struct List { next: Option<Box<List>> }
@@ -40,7 +40,7 @@ use crate::Sha256Digest;
 /// Written that way, a recursive type is refused the same way:
 ///
 /// ```compile_fail,E0391
-/// use quire_canonical::{nest, to_vec, FixedShape, Limits};
+/// use filament_canonical::{nest, to_vec, FixedShape, Limits};
 ///
 /// #[derive(serde::Serialize)]
 /// struct List { next: Option<Box<List>> }

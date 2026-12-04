@@ -1,6 +1,6 @@
 ---
 type: master-requirements
-name: quire-canonical
+name: filament-canonical
 org: agent-ix
 component_type: rust-library
 implementation_language: rust
@@ -11,7 +11,7 @@ standards_alignment:
 
 ## Purpose
 
-This specification owns original-caller admission on quire-canonical's native
+This specification owns original-caller admission on filament-canonical's native
 JSON reader, document encoder and writer, and reusable proof of complete native
 writer output.
 It does not restate the crate's full RFC 8785 behavior.
@@ -37,7 +37,7 @@ It does not restate the crate's full RFC 8785 behavior.
 
 ## System Overview
 
-quire-canonical provides the shared JSON reader, arena-backed `Document`,
+filament-canonical provides the shared JSON reader, arena-backed `Document`,
 canonical writer, and native document re-encoding used by downstream callers.
 Native owners admit the work and initialized data reached by ModelTransition
 validation and embedding. Completed writer output can retain its native proof
@@ -52,6 +52,6 @@ for subsequent borrowed embedding under the outgoing caller's admission.
 
 ## References
 
-- QSL-4045: quire-canonical caller work and initialized-data admission.
+- QSL-4045: filament-canonical caller work and initialized-data admission.
 - QSL-4013 S1: native ModelTransition validation and embedding.
 - QSL-4033 scope-freeze comment `c717f489-6a9b-4846-9a8b-81627e30c091`.

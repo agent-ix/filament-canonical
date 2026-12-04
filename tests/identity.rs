@@ -4,13 +4,13 @@
 //! value object, its component types, and the componentwise comparison
 //! discipline FR-287 requires.
 
-use quire_canonical::{
+use filament_canonical::{
     AuthorityDigest, AuthorityIdentity, AuthorityQualifiedSubjectReference, DigestDomain,
     IdentityError, ObjectIdentity, Revision, SemanticComparisonRefusal, Sha256Digest, SubjectKind,
 };
 
 fn digest(seed: u8) -> Sha256Digest {
-    quire_canonical::sha256(&seed, quire_canonical::Limits::new(1 << 10)).unwrap()
+    filament_canonical::sha256(&seed, filament_canonical::Limits::new(1 << 10)).unwrap()
 }
 
 fn reference(
@@ -305,7 +305,7 @@ fn digest_domain_is_exact_and_distinct_across_labels() {
     let same_bytes_domain_a =
         AuthorityDigest::new(DigestDomain::new("sha256-jcs").unwrap(), digest(7));
     let same_bytes_domain_b = AuthorityDigest::new(
-        DigestDomain::new("quire.simulation.state-key/v1").unwrap(),
+        DigestDomain::new("filament.simulation.state-key/v1").unwrap(),
         digest(7),
     );
     assert_ne!(same_bytes_domain_a, same_bytes_domain_b);

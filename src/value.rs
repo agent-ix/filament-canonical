@@ -146,7 +146,7 @@ impl Encode for Value {
 /// for _ in 0..100_000 {
 ///     value = Value::Array(vec![value]);
 /// }
-/// quire_canonical::drop_value(value);
+/// filament_canonical::drop_value(value);
 /// ```
 pub fn drop_value(value: Value) {
     let mut pending = Vec::from([value]);
