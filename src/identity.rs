@@ -8,12 +8,12 @@
 //!
 //! FR-201 enumerates a large, closed vocabulary of digest domains, including
 //! several owned by other repositories' own concerns (`ir-canonical`,
-//! `ir-bound`, `quire.contract-ir.semantic/v1`, the `quire.model.*` family).
+//! `ir-bound`, `filament.contract-ir.semantic/v1`, the `filament.model.*` family).
 //! This crate is the org's one shared, domain-agnostic content-identity
 //! crate; it has no way to know, and no business declaring, the complete set
 //! of domains every consumer will ever mint, and hardcoding today's FR-201
 //! table as a closed Rust `enum` here would mean every future domain addition
-//! — QSL's, Contract-IR's, or anyone else's — needs a `quire-canonical`
+//! — QSL's, Contract-IR's, or anyone else's — needs a `filament-canonical`
 //! release before its owner can use it.
 //!
 //! [`DigestDomain`] is therefore an **open**, validated newtype over the
@@ -23,7 +23,7 @@
 //! spelling or aliasing (FR-201's own rule: "a hyphenated and an underscored
 //! spelling are different labels"). The catalog of which labels are
 //! meaningful, and what preimage each one covers, remains owned by
-//! `quire-specification`'s FR-201 — this crate enforces only the shared
+//! `filament-specification`'s FR-201 — this crate enforces only the shared
 //! comparison discipline (exact string equality, lexicographic order,
 //! distinctness of every non-identical label) that FR-201 and FR-287 require
 //! of *any* domain label.

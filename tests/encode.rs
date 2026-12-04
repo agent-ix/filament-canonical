@@ -8,8 +8,8 @@ use std::fmt;
 use std::io;
 
 #[cfg(feature = "std")]
-use quire_canonical::WriteSink;
-use quire_canonical::{
+use filament_canonical::WriteSink;
+use filament_canonical::{
     encode, nest, sha256, sha256_with_domain, to_vec, Error, FixedShape, Limits, ProtocolViolation,
     Writer,
 };

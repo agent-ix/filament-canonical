@@ -259,7 +259,7 @@ mod tests {
     use std::vec;
     use std::vec::Vec;
 
-    use super::{Unescaped, cmp_member_names, cmp_names};
+    use super::{cmp_member_names, cmp_names, Unescaped};
     use crate::escape::escape_fragment;
 
     fn member(name: &str) -> Vec<u8> {

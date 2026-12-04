@@ -7,11 +7,11 @@
 
 #![cfg(target_pointer_width = "64")]
 
-use proptest::prelude::*;
-use quire_canonical::{
+use filament_canonical::{
     read, to_vec, Document, ExtractError, Limits, Node, NodeId, NodeRef, Reservation,
     ReservationDenied,
 };
+use proptest::prelude::*;
 use serde_json::{Map, Number, Value};
 
 const LIMITS: Limits = Limits::new(1 << 30);

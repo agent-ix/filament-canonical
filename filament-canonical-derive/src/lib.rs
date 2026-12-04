@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Agent-IX
-//! `#[derive(FixedShape)]` for `quire-canonical`. Use it through
-//! `quire_canonical::FixedShape`.
+//! `#[derive(FixedShape)]` for `filament-canonical`. Use it through
+//! `filament_canonical::FixedShape`.
 //!
 //! The derived `DEPTH` is computed from the `DEPTH` of every field's type,
 //! following serde's default (externally tagged) representation:
@@ -35,7 +35,7 @@ use proc_macro2::TokenStream as Tokens;
 use quote::quote;
 use syn::{parse_macro_input, parse_quote, Data, DeriveInput, Fields};
 
-/// Derive `quire_canonical::FixedShape`, computing `DEPTH` from every
+/// Derive `filament_canonical::FixedShape`, computing `DEPTH` from every
 /// field's `DEPTH`. Each type parameter gets a `FixedShape` bound.
 #[proc_macro_derive(FixedShape)]
 pub fn derive_fixed_shape(input: TokenStream) -> TokenStream {
@@ -47,10 +47,10 @@ pub fn derive_fixed_shape(input: TokenStream) -> TokenStream {
                 Fields::Unit => quote!(0),
                 fields => {
                     let payload = struct_depth(fields);
-                    quote!(::quire_canonical::nest(&[#payload]))
+                    quote!(::filament_canonical::nest(&[#payload]))
                 }
             });
-            quote!(::quire_canonical::deepest(&[#(#variants),*]))
+            quote!(::filament_canonical::deepest(&[#(#variants),*]))
         }
         Data::Union(data) => {
             return syn::Error::new(
@@ -64,12 +64,12 @@ pub fn derive_fixed_shape(input: TokenStream) -> TokenStream {
     for parameter in input.generics.type_params_mut() {
         parameter
             .bounds
-            .push(parse_quote!(::quire_canonical::FixedShape));
+            .push(parse_quote!(::filament_canonical::FixedShape));
     }
     let name = &input.ident;
     let (impl_generics, type_generics, where_clause) = input.generics.split_for_impl();
     quote! {
-        impl #impl_generics ::quire_canonical::FixedShape for #name #type_generics #where_clause {
+        impl #impl_generics ::filament_canonical::FixedShape for #name #type_generics #where_clause {
             const DEPTH: usize = #depth;
         }
     }
@@ -82,10 +82,10 @@ fn struct_depth(fields: &Fields) -> Tokens {
     match (fields, types.as_slice()) {
         (Fields::Unit, _) => quote!(0),
         (Fields::Unnamed(_), [single]) => {
-            quote!(<#single as ::quire_canonical::FixedShape>::DEPTH)
+            quote!(<#single as ::filament_canonical::FixedShape>::DEPTH)
         }
-        _ => quote!(::quire_canonical::nest(&[
-            #(<#types as ::quire_canonical::FixedShape>::DEPTH),*
+        _ => quote!(::filament_canonical::nest(&[
+            #(<#types as ::filament_canonical::FixedShape>::DEPTH),*
         ])),
     }
 }

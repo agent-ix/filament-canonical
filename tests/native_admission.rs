@@ -4,9 +4,9 @@
 //! document traversal and writer owners, with no work or initialization after
 //! a denied request.
 
-use quire_canonical::{
-    Document, Encode, Error, InitializedKind, LimitKind, Limits, ReadError, Reservation,
-    ReservationDenied, ReservationRequest, WorkKind, Writer, read, read_with_reservation, to_vec,
+use filament_canonical::{
+    read, read_with_reservation, to_vec, Document, Encode, Error, InitializedKind, LimitKind,
+    Limits, ReadError, Reservation, ReservationDenied, ReservationRequest, WorkKind, Writer,
 };
 
 #[derive(Default)]
@@ -129,12 +129,10 @@ fn reader_reports_actual_initialized_lengths_separately_from_capacity() {
             .iter()
             .any(|event| matches!(event, ReservationRequest::Capacity { .. }))
     }));
-    assert!(
-        ledger
-            .events
-            .iter()
-            .any(|event| matches!(event, ReservationRequest::Capacity { .. }))
-    );
+    assert!(ledger
+        .events
+        .iter()
+        .any(|event| matches!(event, ReservationRequest::Capacity { .. })));
 }
 
 fn encode_document(
@@ -328,7 +326,7 @@ fn utf8_scan_denial_and_invalid_continuation_keep_the_exact_prefix() {
         result,
         Err(ReadError::Malformed {
             offset: 1,
-            kind: quire_canonical::Malformed::InvalidUtf8
+            kind: filament_canonical::Malformed::InvalidUtf8
         })
     ));
     let expected = [0, 1, 2].map(|_| ReservationRequest::Work {
@@ -363,7 +361,7 @@ fn surrogate_lookahead_denials_keep_the_exact_prefix() {
         result,
         Err(ReadError::Malformed {
             offset: 1,
-            kind: quire_canonical::Malformed::LoneSurrogate
+            kind: filament_canonical::Malformed::LoneSurrogate
         })
     ));
     let lookahead = &allowed.events[allowed.events.len() - 2..];

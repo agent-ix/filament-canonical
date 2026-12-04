@@ -1339,7 +1339,7 @@ pub fn read_with_reservation(
 ///   by that point, could have reached the refusal.
 ///
 /// ```
-/// use quire_canonical::{read, read_exact_with_reservation, Reservation, ReservationDenied};
+/// use filament_canonical::{read, read_exact_with_reservation, Reservation, ReservationDenied};
 ///
 /// struct Meter(Vec<usize>);
 /// impl Reservation for Meter {
@@ -1357,7 +1357,7 @@ pub fn read_with_reservation(
 /// // 2 members, 2 open-array children, 2 open-object members, sort buffer 2.
 /// assert_eq!(meter.0, [64, 5, 5 * 8, 5, 2 * 4, 2 * 12, 2 * 8, 2 * 32, 2 * 8]);
 /// assert_eq!(document.retained_bytes(), 5 + 5 * 8 + 5 + 2 * 4 + 2 * 12);
-/// # Ok::<(), quire_canonical::ReadError>(())
+/// # Ok::<(), filament_canonical::ReadError>(())
 /// ```
 ///
 /// # Errors
@@ -2307,7 +2307,11 @@ impl<'i, 'r, B: Builder> Parser<'i, 'r, B> {
                     match self.inspect()? {
                         Some(b',') => {
                             self.position += 1;
-                            if object { Expect::Name } else { Expect::Value }
+                            if object {
+                                Expect::Name
+                            } else {
+                                Expect::Value
+                            }
                         }
                         Some(b']') if !object => {
                             self.position += 1;

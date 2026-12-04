@@ -11,7 +11,7 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use quire_canonical::{read, ExtractError, Reservation, ReservationDenied};
+use filament_canonical::{read, ExtractError, Reservation, ReservationDenied};
 
 struct Counting;
 

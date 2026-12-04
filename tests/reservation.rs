@@ -10,7 +10,7 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use quire_canonical::{
+use filament_canonical::{
     encode_with_reservation, Encode, Error, FixedShape, Limits, ProtocolViolation, Reservation,
     ReservationDenied, Sink, Writer,
 };
@@ -296,7 +296,7 @@ fn reservation_charges_exactly_the_writers_heap_and_a_refusal_leaves_nothing() {
     );
 
     // The crate's own Encode impls charge their stacks through the writer.
-    let document = quire_canonical::read(br#"{"b":[1,{"d":null,"c":[true]}],"a":"x"}"#, 1 << 10)
+    let document = filament_canonical::read(br#"{"b":[1,{"d":null,"c":[true]}],"a":"x"}"#, 1 << 10)
         .expect("reads");
     check("document", |writer| document.encode_into(writer));
     check("node", |writer| document.root().encode_into(writer));

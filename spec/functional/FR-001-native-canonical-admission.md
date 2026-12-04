@@ -7,7 +7,7 @@ type: FR
 
 ## Description
 
-The quire-canonical reader and document encoder shall admit caller-owned work
+The filament-canonical reader and document encoder shall admit caller-owned work
 and actual initialized data at their existing native operation sites, while
 continuing to use the existing parser, document representation, encoder, and
 caller-owned sink.

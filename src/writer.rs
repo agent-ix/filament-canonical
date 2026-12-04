@@ -111,7 +111,7 @@ use core::fmt;
 use crate::escape::escape_fragment;
 use crate::number::{exact_integer_double, with_double_text};
 use crate::order::{
-    NameWork, Unescaped, cmp_member_names_admitted, cmp_names_admitted, try_heapsort_by,
+    cmp_member_names_admitted, cmp_names_admitted, try_heapsort_by, NameWork, Unescaped,
 };
 use crate::reservation::Provision;
 use crate::{
@@ -220,7 +220,7 @@ enum Task {
 /// canonical output.
 ///
 /// ```
-/// use quire_canonical::{Limits, Writer};
+/// use filament_canonical::{Limits, Writer};
 ///
 /// let mut bytes = Vec::new();
 /// let mut writer = Writer::new(&mut bytes, Limits::new(64));
@@ -235,7 +235,7 @@ enum Task {
 /// writer.end_object()?;
 /// assert_eq!(writer.finish()?, 23);
 /// assert_eq!(bytes, "{\"a\":\"ö\",\"b\":[1,null]}".as_bytes());
-/// # Ok::<(), quire_canonical::Error>(())
+/// # Ok::<(), filament_canonical::Error>(())
 /// ```
 pub struct Writer<'s, S: Sink + ?Sized> {
     sink: &'s mut S,
@@ -339,7 +339,7 @@ impl<'s, S: Sink + ?Sized> Writer<'s, S> {
     /// value. The writer drops everything it holds at the refusal.
     ///
     /// ```
-    /// use quire_canonical::{
+    /// use filament_canonical::{
     ///     Error, Limits, Reservation, ReservationDenied, Writer,
     /// };
     ///
@@ -370,7 +370,7 @@ impl<'s, S: Sink + ?Sized> Writer<'s, S> {
     /// writer.name("b")?;
     /// writer.null()?;
     /// assert!(matches!(writer.name("a"), Err(Error::MemberOrder { depth: 0 })));
-    /// # Ok::<(), quire_canonical::Error>(())
+    /// # Ok::<(), filament_canonical::Error>(())
     /// ```
     pub fn in_order_with_reservation(
         sink: &'s mut S,

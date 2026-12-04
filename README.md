@@ -1,14 +1,14 @@
-# quire-canonical
+# filament-canonical
 
 [![Discord](https://img.shields.io/badge/Discord-Join%20us-5865F2?logo=discord&logoColor=white)](https://discord.gg/k8DVhuYBR2)
-[![Quire](https://img.shields.io/badge/Quire-Specification%20Language-1F6FEB)](https://github.com/agent-ix/quire-spec-language)
+[![Filament](https://img.shields.io/badge/Filament-Specification%20Language-1F6FEB)](https://github.com/agent-ix/filament-spec-language)
 
-quire-canonical is a `no_std` Rust crate that encodes a JSON value as its
+filament-canonical is a `no_std` Rust crate that encodes a JSON value as its
 canonical byte string, defined by RFC 8785 (the JSON Canonicalization Scheme),
 and hashes the bytes with SHA-256 as it writes them. It also contains the
 shared JSON reader that feeds the encoder.
 
-Quire repositories use it to name content by digest. The digest is independent
+Filament repositories use it to name content by digest. The digest is independent
 of key order, whitespace and number spelling. It is computed in constant stack
 space without building the whole text in memory.
 
@@ -51,21 +51,21 @@ Encode a typed value, from the crate documentation in `src/lib.rs` (run as a
 doc-test):
 
 ```rust
-use quire_canonical::{to_vec, FixedShape, Limits};
+use filament_canonical::{to_vec, FixedShape, Limits};
 
 #[derive(serde::Serialize, FixedShape)]
 struct Example { b: f64, a: &'static str }
 
 let bytes = to_vec(&Example { b: 1e21, a: "ö" }, Limits::new(1024))?;
 assert_eq!(bytes, "{\"a\":\"ö\",\"b\":1e+21}".as_bytes());
-# Ok::<(), quire_canonical::Error>(())
+# Ok::<(), filament_canonical::Error>(())
 ```
 
 Push events yourself for data whose depth follows its input (from `src/writer.rs`,
 also a doc-test):
 
 ```rust
-use quire_canonical::{Limits, Writer};
+use filament_canonical::{Limits, Writer};
 
 let mut bytes = Vec::new();
 let mut writer = Writer::new(&mut bytes, Limits::new(64));
@@ -80,7 +80,7 @@ writer.string("ö")?;
 writer.end_object()?;
 assert_eq!(writer.finish()?, 23);
 assert_eq!(bytes, "{\"a\":\"ö\",\"b\":[1,null]}".as_bytes());
-# Ok::<(), quire_canonical::Error>(())
+# Ok::<(), filament_canonical::Error>(())
 ```
 
 To hash instead of collect, call `sha256(&value, limits)`, or
@@ -115,15 +115,15 @@ integer must travel as a decimal string; strings are escaped per RFC 8785 with
 no Unicode normalization. Golden vectors are in
 [`tests/vectors/jcs-vectors.json`](tests/vectors/jcs-vectors.json).
 
-## Quire ecosystem
+## Filament ecosystem
 
-quire-canonical depends on no other Quire repository
+filament-canonical depends on no other Filament repository
 and is one of the shared libraries at the bottom of the figure.
-quire-spec-language (public) depends on it.
+filament-spec-language (public) depends on it.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/ecosystem-dark.svg">
-  <img alt="The Quire repositories. The main chain runs from the standard, quire-specification, to the compiler, quire-spec-language, then quire-contract-ir, quire-contract-codegen and quire-contract-runtime. quire-spec-language also feeds quire-protocol, and quire-contract-ir feeds quire-analyze. quire-observation feeds quire-protocol and quire-mltl. Above the chain, quire-driver runs it, quire-integration tests it and quire-verification plans verification. Below it, shared libraries used throughout: quire-eval, quire-exact, quire-semantic-value, quire-walk, quire-canonical and quire-verification-contracts." src="docs/images/ecosystem-light.svg">
+  <img alt="The Filament repositories. The main chain runs from the standard, filament-specification, to the compiler, filament-spec-language, then filament-contract-ir, filament-contract-codegen and filament-contract-runtime. filament-spec-language also feeds filament-protocol, and filament-contract-ir feeds filament-analyze. filament-observation feeds filament-protocol and filament-mltl. Above the chain, filament-driver runs it, filament-integration tests it and filament-verification plans verification. Below it, shared libraries used throughout: filament-eval, filament-exact, filament-semantic-value, filament-walk, filament-canonical and filament-verification-contracts." src="docs/images/ecosystem-light.svg">
 </picture>
 
 ## Dependency versions

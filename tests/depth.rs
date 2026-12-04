@@ -5,7 +5,7 @@
 //! nesting on a 512 KiB thread stack, where any walk that recursed once per
 //! level would overflow, and give the same bytes as on an 8 MiB stack.
 
-use quire_canonical::{encode, read, sha256, to_vec, Document, Limits, Sha256Digest, Writer};
+use filament_canonical::{encode, read, sha256, to_vec, Document, Limits, Sha256Digest, Writer};
 use sha2::Digest as _;
 
 const DEEP: usize = 100_000;

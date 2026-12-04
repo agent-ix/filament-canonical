@@ -1,12 +1,12 @@
 [package]
-name = "quire-canonical-derive"
+name = "filament-canonical-derive"
 version = "0.3.0"
 edition = "2021"
 rust-version = "1.81"
-description = "#[derive(FixedShape)] for quire-canonical."
+description = "#[derive(FixedShape)] for filament-canonical."
 authors = ["Agent IX <peter@agent-ix.ai>"]
 license = "AGPL-3.0-or-later"
-repository = "https://github.com/agent-ix/quire-canonical"
+repository = "https://github.com/agent-ix/filament-canonical"
 publish = false
 
 [lints]

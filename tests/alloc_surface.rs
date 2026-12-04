@@ -11,7 +11,7 @@
 //! for `thumbv7em-none-eabi`, a target with no `std`. The expected digest was
 //! computed by `sha256sum` over the canonical text, not by this crate.
 
-use quire_canonical::{encode, read, sha256, to_vec, FixedShape, Limits, Sink};
+use filament_canonical::{encode, read, sha256, to_vec, FixedShape, Limits, Sink};
 use serde::Serialize;
 
 const LIMITS: Limits = Limits::new(1 << 10);
@@ -26,13 +26,13 @@ struct Preimage {
 }
 
 const PREIMAGE: Preimage = Preimage {
-    unit: "quire.value.compound-unit/v1",
+    unit: "filament.value.compound-unit/v1",
     b: true,
     a: (1, 2.5, "x"),
 };
 
-const CANONICAL: &[u8] = br#"{"a":[1,2.5,"x"],"b":true,"unit":"quire.value.compound-unit/v1"}"#;
-const DIGEST: &str = "390c3ddcae1a21c9e1e2ea68d53114b167441060a9661a7ab1ef33804b9d7bdf";
+const CANONICAL: &[u8] = br#"{"a":[1,2.5,"x"],"b":true,"unit":"filament.value.compound-unit/v1"}"#;
+const DIGEST: &str = "b8b71ae53c73210bcb207711ff4f9a5bed62b2f33a104cde58a642bb40f40544";
 
 #[test]
 fn encodes_into_a_vec_and_mints_a_sha256_identity() {
@@ -61,7 +61,7 @@ fn one_pass_feeds_a_vec_and_a_hasher_together() {
 fn a_caller_sink_receives_the_canonical_bytes() {
     struct Counting(usize);
     impl Sink for Counting {
-        fn write_bytes(&mut self, bytes: &[u8]) -> Result<(), quire_canonical::Error> {
+        fn write_bytes(&mut self, bytes: &[u8]) -> Result<(), filament_canonical::Error> {
             self.0 += bytes.len();
             Ok(())
         }
@@ -75,7 +75,7 @@ fn a_caller_sink_receives_the_canonical_bytes() {
 #[test]
 fn reads_json_and_mints_the_same_identity() {
     let document = read(
-        br#"{"unit": "quire.value.compound-unit/v1", "b": true, "a": [1, 2.5, "x"]}"#,
+        br#"{"unit": "filament.value.compound-unit/v1", "b": true, "a": [1, 2.5, "x"]}"#,
         1 << 10,
     )
     .expect("reads");

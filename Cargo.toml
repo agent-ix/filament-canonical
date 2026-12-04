@@ -1,19 +1,19 @@
 [package]
-name = "quire-canonical"
+name = "filament-canonical"
 version = "0.3.3"
 edition = "2021"
 rust-version = "1.81"
 description = "Streaming RFC 8785 (JCS) canonical JSON writer that hashes as it encodes."
 authors = ["Agent IX <peter@agent-ix.ai>"]
 license = "AGPL-3.0-or-later"
-repository = "https://github.com/agent-ix/quire-canonical"
+repository = "https://github.com/agent-ix/filament-canonical"
 publish = false
 
 [workspace]
-members = [".", "quire-canonical-derive"]
+members = [".", "filament-canonical-derive"]
 # Plain `cargo` commands (the Makefile's lint, test and build lanes) cover
 # the derive crate as well as the library.
-default-members = [".", "quire-canonical-derive"]
+default-members = [".", "filament-canonical-derive"]
 
 [workspace.lints.clippy]
 undocumented_unsafe_blocks = "deny"
@@ -22,7 +22,7 @@ undocumented_unsafe_blocks = "deny"
 workspace = true
 
 [lib]
-name = "quire_canonical"
+name = "filament_canonical"
 path = "src/lib.rs"
 
 [features]
@@ -48,7 +48,7 @@ serde_json = ["dep:serde_json"]
 test-preserve-order = ["serde_json", "serde_json/preserve_order"]
 
 [dependencies]
-quire-canonical-derive = { path = "quire-canonical-derive" }
+filament-canonical-derive = { path = "filament-canonical-derive" }
 ryu-js = "1"
 serde = { version = "1", default-features = false, features = ["derive", "alloc"] }
 sha2 = { version = "0.10", default-features = false }

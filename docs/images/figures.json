@@ -11,7 +11,7 @@
       "items": [
         {"k":"box","at":[0,30,230,56],"role":"ink","title":"JSON text","subs":["{{\"b\": 2.50, \"a\": 1.0}}"]},
         {"k":"box","at":[0,130,230,56],"role":"ink","title":"same value, other spelling","subs":["{{\"a\": 1, \"b\": 2.5e0}}"]},
-        {"k":"box","at":[300,80,170,56],"role":"logic","title":"quire-canonical","subs":["sort · number text"]},
+        {"k":"box","at":[300,80,170,56],"role":"logic","title":"filament-canonical","subs":["sort · number text"]},
         {"k":"box","at":[540,80,190,56],"role":"model","title":"canonical bytes","subs":["{canonical}"]},
         {"k":"box","at":[800,80,180,56],"role":"evidence","title":"SHA-256","subs":["{digest}"]},
         {"k":"line","points":[[230,58],[265,58],[265,100],[297,100]]},
@@ -49,7 +49,7 @@
         {"k":"legend","at":[0,324],"entries":[["ink","input","box"],["logic","encoder","box"],["model","canonical text","box"],["evidence","sink","box"]]}
       ]
     },
-    {"id":"ecosystem","construct":{"name":"ecosystem","here":"quire-canonical"}}
+    {"id":"ecosystem","construct":{"name":"ecosystem","here":"filament-canonical"}}
   ]
 }
 

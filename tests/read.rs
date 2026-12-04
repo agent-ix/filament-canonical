@@ -4,7 +4,7 @@
 //! into an arena tree, refuses malformed input with the byte offset of the
 //! fault, and the tree encodes to RFC 8785 text.
 
-use quire_canonical::{read, to_vec, Limits, Malformed, Node, ReadError};
+use filament_canonical::{read, to_vec, Limits, Malformed, Node, ReadError};
 
 const LIMITS: Limits = Limits::new(1 << 20);
 
@@ -234,7 +234,7 @@ fn duplicate_names_carry_the_repeated_members_pointer() {
 /// document's last value names nothing.
 #[test]
 fn node_ids_round_trip_and_foreign_ids_miss() {
-    use quire_canonical::{to_vec, Limits, Node, NodeRef};
+    use filament_canonical::{to_vec, Limits, Node, NodeRef};
 
     let document = read(br#"{"a":[1,"x",{"b":null}],"c":true}"#, u64::MAX).expect("reads");
     let mut seen = vec![document.root()];
@@ -277,6 +277,6 @@ fn node_ids_round_trip_and_foreign_ids_miss() {
 #[test]
 fn node_id_is_nameable_from_the_crate_root() {
     let document = read(b"[1]", u64::MAX).expect("reads");
-    let id: quire_canonical::NodeId = document.root().id();
+    let id: filament_canonical::NodeId = document.root().id();
     assert_eq!(document.node(id).expect("resolves").id(), id);
 }

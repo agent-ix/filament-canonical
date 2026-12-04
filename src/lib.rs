@@ -80,14 +80,14 @@
 //! the value's depth and name lengths only.
 //!
 //! ```
-//! use quire_canonical::{to_vec, FixedShape, Limits};
+//! use filament_canonical::{to_vec, FixedShape, Limits};
 //!
 //! #[derive(serde::Serialize, FixedShape)]
 //! struct Example { b: f64, a: &'static str }
 //!
 //! let bytes = to_vec(&Example { b: 1e21, a: "ö" }, Limits::new(1024))?;
 //! assert_eq!(bytes, "{\"a\":\"ö\",\"b\":1e+21}".as_bytes());
-//! # Ok::<(), quire_canonical::Error>(())
+//! # Ok::<(), filament_canonical::Error>(())
 //! ```
 
 #![no_std]
@@ -141,7 +141,7 @@ pub use crate::sink::WriteSink;
 pub use crate::value::drop_value;
 pub use crate::writer::Writer;
 /// `#[derive(FixedShape)]`: computes `DEPTH` from every field's `DEPTH`.
-pub use quire_canonical_derive::FixedShape;
+pub use filament_canonical_derive::FixedShape;
 
 /// The explicit bounds every encoding runs under: a canonical byte ceiling,
 /// and nothing else. Depth is not a limit; it costs bytes.
@@ -262,7 +262,7 @@ where
 /// from the bytes produced.
 ///
 /// ```
-/// use quire_canonical::{
+/// use filament_canonical::{
 ///     encode_in_order_with_reservation, read, Error, Limits, Reservation, ReservationDenied,
 /// };
 ///
@@ -284,7 +284,7 @@ where
 ///     &mut Vec::new(), &unsorted, Limits::new(1024), &mut Unmetered,
 /// );
 /// assert!(matches!(refused, Err(Error::MemberOrder { depth: 0 })));
-/// # Ok::<(), quire_canonical::Error>(())
+/// # Ok::<(), filament_canonical::Error>(())
 /// ```
 ///
 /// # Errors
