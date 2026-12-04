@@ -124,7 +124,9 @@ const MIN_CAPACITY: usize = 4;
 /// charged capacity covers that peak; nothing is credited back when the old
 /// block goes. Work units and initialized byte lengths are reported exactly
 /// as defined by their request kinds, including when a list already has spare
-/// capacity. The destination of canonical output (the [`crate::Sink`]) is
+/// capacity. Each initialization is admitted before the capacity request
+/// that serves it, once for its whole length when one allocation holds it.
+/// The destination of canonical output (the [`crate::Sink`]) is
 /// not writer-owned heap and is never subject to a capacity request.
 pub trait Reservation {
     /// Admit or refuse `bytes` of heap growth.

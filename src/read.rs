@@ -413,25 +413,25 @@ impl RangeVec {
         match self {
             Self::Bits32(values) => {
                 let range = Range32::encode(range).ok_or_else(index_allocation_error)?;
-                provision.grow(values, 1).map_err(ReadError::from)?;
                 provision
                     .initialized(InitializedKind::ArenaEntry, core::mem::size_of::<Range32>())
                     .map_err(ReadError::from)?;
+                provision.grow(values, 1).map_err(ReadError::from)?;
                 values.push(range);
             }
             Self::Bits40(values) => {
                 let range = Range40::encode(range).ok_or_else(index_allocation_error)?;
-                provision.grow(values, 1).map_err(ReadError::from)?;
                 provision
                     .initialized(InitializedKind::ArenaEntry, core::mem::size_of::<Range40>())
                     .map_err(ReadError::from)?;
+                provision.grow(values, 1).map_err(ReadError::from)?;
                 values.push(range);
             }
             Self::Native(values) => {
-                provision.grow(values, 1).map_err(ReadError::from)?;
                 provision
                     .initialized(InitializedKind::ArenaEntry, core::mem::size_of::<Range>())
                     .map_err(ReadError::from)?;
+                provision.grow(values, 1).map_err(ReadError::from)?;
                 values.push(range);
             }
         }
@@ -513,11 +513,25 @@ impl IndexVec {
         }
     }
 
-    fn grow_for(
+    /// Admit `additional` rows' initialized length, then make room for them.
+    fn admit_and_grow(
         &mut self,
         provision: &mut Provision<'_>,
         additional: usize,
     ) -> Result<(), ReadError> {
+        let width = match self {
+            Self::Bits32(_) => core::mem::size_of::<u32>(),
+            Self::Bits40(_) => core::mem::size_of::<Packed40>(),
+            Self::Native(_) => core::mem::size_of::<usize>(),
+        };
+        if additional > 0 {
+            provision
+                .initialized(
+                    InitializedKind::IndexEntry,
+                    width.saturating_mul(additional),
+                )
+                .map_err(ReadError::from)?;
+        }
         match self {
             Self::Bits32(values) => provision.grow(values, additional),
             Self::Bits40(values) => provision.grow(values, additional),
@@ -526,33 +540,16 @@ impl IndexVec {
         .map_err(ReadError::from)
     }
 
-    fn push_initialized(
-        &mut self,
-        provision: &mut Provision<'_>,
-        id: usize,
-    ) -> Result<(), ReadError> {
+    /// Append a row whose initialization `admit_and_grow` already admitted.
+    fn push_admitted(&mut self, id: usize) -> Result<(), ReadError> {
         match self {
             Self::Bits32(values) => {
-                provision
-                    .initialized(InitializedKind::IndexEntry, core::mem::size_of::<u32>())
-                    .map_err(ReadError::from)?;
                 values.push(u32::try_from(id).map_err(|_| index_allocation_error())?);
             }
             Self::Bits40(values) => {
-                provision
-                    .initialized(
-                        InitializedKind::IndexEntry,
-                        core::mem::size_of::<Packed40>(),
-                    )
-                    .map_err(ReadError::from)?;
                 values.push(Packed40::encode(id).ok_or_else(index_allocation_error)?);
             }
-            Self::Native(values) => {
-                provision
-                    .initialized(InitializedKind::IndexEntry, core::mem::size_of::<usize>())
-                    .map_err(ReadError::from)?;
-                values.push(id);
-            }
+            Self::Native(values) => values.push(id),
         }
         Ok(())
     }
@@ -638,11 +635,25 @@ impl MemberVec {
         }
     }
 
-    fn grow_for(
+    /// Admit `additional` rows' initialized length, then make room for them.
+    fn admit_and_grow(
         &mut self,
         provision: &mut Provision<'_>,
         additional: usize,
     ) -> Result<(), ReadError> {
+        let width = match self {
+            Self::Bits32(_) => core::mem::size_of::<Member32>(),
+            Self::Bits40(_) => core::mem::size_of::<Member40>(),
+            Self::Native(_) => core::mem::size_of::<(Range, usize)>(),
+        };
+        if additional > 0 {
+            provision
+                .initialized(
+                    InitializedKind::IndexEntry,
+                    width.saturating_mul(additional),
+                )
+                .map_err(ReadError::from)?;
+        }
         match self {
             Self::Bits32(values) => provision.grow(values, additional),
             Self::Bits40(values) => provision.grow(values, additional),
@@ -651,46 +662,18 @@ impl MemberVec {
         .map_err(ReadError::from)
     }
 
-    fn push_initialized(
-        &mut self,
-        provision: &mut Provision<'_>,
-        name: Range,
-        id: usize,
-    ) -> Result<(), ReadError> {
+    /// Append a row whose initialization `admit_and_grow` already admitted.
+    fn push_admitted(&mut self, name: Range, id: usize) -> Result<(), ReadError> {
         match self {
-            Self::Bits32(values) => {
-                provision
-                    .initialized(
-                        InitializedKind::IndexEntry,
-                        core::mem::size_of::<Member32>(),
-                    )
-                    .map_err(ReadError::from)?;
-                values.push(Member32 {
-                    name: Range32::encode(name).ok_or_else(index_allocation_error)?,
-                    id: u32::try_from(id).map_err(|_| index_allocation_error())?,
-                });
-            }
-            Self::Bits40(values) => {
-                provision
-                    .initialized(
-                        InitializedKind::IndexEntry,
-                        core::mem::size_of::<Member40>(),
-                    )
-                    .map_err(ReadError::from)?;
-                values.push(Member40 {
-                    name: Range40::encode(name).ok_or_else(index_allocation_error)?,
-                    id: Packed40::encode(id).ok_or_else(index_allocation_error)?,
-                });
-            }
-            Self::Native(values) => {
-                provision
-                    .initialized(
-                        InitializedKind::IndexEntry,
-                        core::mem::size_of::<(Range, usize)>(),
-                    )
-                    .map_err(ReadError::from)?;
-                values.push((name, id));
-            }
+            Self::Bits32(values) => values.push(Member32 {
+                name: Range32::encode(name).ok_or_else(index_allocation_error)?,
+                id: u32::try_from(id).map_err(|_| index_allocation_error())?,
+            }),
+            Self::Bits40(values) => values.push(Member40 {
+                name: Range40::encode(name).ok_or_else(index_allocation_error)?,
+                id: Packed40::encode(id).ok_or_else(index_allocation_error)?,
+            }),
+            Self::Native(values) => values.push((name, id)),
         }
         Ok(())
     }
@@ -1203,8 +1186,8 @@ impl Encode for NodeRef<'_> {
         }
         let document = self.document;
         let mut tasks = Vec::new();
-        writer.reserve_list(&mut tasks, 1)?;
         writer.admit_initialized(InitializedKind::EncodeTask, core::mem::size_of::<Task>())?;
+        writer.reserve_list(&mut tasks, 1)?;
         tasks.push(Task::Value(self.id));
         while !tasks.is_empty() {
             writer.admit_work(WorkKind::DocumentVisit, 1)?;
@@ -1221,11 +1204,11 @@ impl Encode for NodeRef<'_> {
                         writer.begin_array()?;
                         let mut ids = document.item_ids(range).unwrap_or_else(IndexIter::empty);
                         let additional = ids.len().saturating_add(1);
-                        writer.reserve_list(&mut tasks, additional)?;
                         writer.admit_initialized(
                             InitializedKind::EncodeTask,
                             core::mem::size_of::<Task>().saturating_mul(additional),
                         )?;
+                        writer.reserve_list(&mut tasks, additional)?;
                         tasks.push(Task::EndArray);
                         tasks.extend(ids.by_ref().rev().map(Task::Value));
                     }
@@ -1235,11 +1218,11 @@ impl Encode for NodeRef<'_> {
                             .member_pairs(range)
                             .unwrap_or_else(MemberIter::empty);
                         let additional = pairs.len().saturating_mul(2).saturating_add(1);
-                        writer.reserve_list(&mut tasks, additional)?;
                         writer.admit_initialized(
                             InitializedKind::EncodeTask,
                             core::mem::size_of::<Task>().saturating_mul(additional),
                         )?;
+                        writer.reserve_list(&mut tasks, additional)?;
                         tasks.push(Task::EndObject);
                         for (name, id) in pairs.by_ref().rev() {
                             tasks.push(Task::Value(id));
@@ -1728,10 +1711,10 @@ impl Build {
             .work(WorkKind::ReaderScratch, text.len())
             .map_err(ReadError::from)?;
         provision
-            .grow_text(&mut copy, text.len())
+            .initialized(InitializedKind::ReaderScratch, text.len())
             .map_err(ReadError::from)?;
         provision
-            .initialized(InitializedKind::ReaderScratch, text.len())
+            .grow_text(&mut copy, text.len())
             .map_err(ReadError::from)?;
         copy.push_str(text);
         Ok(copy)
@@ -1758,10 +1741,10 @@ impl Build {
         let mut items_end = self.scratch_items.len();
         let mut members_end = self.scratch_members.len();
         if let Some((name, children_start)) = below {
-            provision.grow(&mut steps, 1).map_err(ReadError::from)?;
             provision
                 .initialized(InitializedKind::ReaderScratch, core::mem::size_of::<Step>())
                 .map_err(ReadError::from)?;
+            provision.grow(&mut steps, 1).map_err(ReadError::from)?;
             steps.push(Step::Name(name));
             // The object being closed still has its members on the shared
             // list; the ones below it belong to the objects around it.
@@ -1773,18 +1756,18 @@ impl Build {
                     .checked_sub(1)
                     .and_then(|index| self.scratch_members.get(index));
                 if let Some(member) = member {
-                    provision.grow(&mut steps, 1).map_err(ReadError::from)?;
                     provision
                         .initialized(InitializedKind::ReaderScratch, core::mem::size_of::<Step>())
                         .map_err(ReadError::from)?;
+                    provision.grow(&mut steps, 1).map_err(ReadError::from)?;
                     steps.push(Step::Name(member.name));
                 }
                 members_end = open.start;
             } else {
-                provision.grow(&mut steps, 1).map_err(ReadError::from)?;
                 provision
                     .initialized(InitializedKind::ReaderScratch, core::mem::size_of::<Step>())
                     .map_err(ReadError::from)?;
+                provision.grow(&mut steps, 1).map_err(ReadError::from)?;
                 steps.push(Step::Index(items_end.saturating_sub(open.start)));
                 items_end = open.start;
             }
@@ -1816,15 +1799,17 @@ impl Build {
             length = length.saturating_add(1).saturating_add(part);
         }
         let mut pointer = String::new();
+        // The pointer is initialized once, for its whole length, and
+        // admitted before the one allocation that holds it.
+        provision
+            .initialized(InitializedKind::ReaderScratch, length)
+            .map_err(ReadError::from)?;
         provision
             .grow_text(&mut pointer, length)
             .map_err(ReadError::from)?;
         for step in steps.iter().rev() {
             provision
                 .work(WorkKind::ReaderScratch, 1)
-                .map_err(ReadError::from)?;
-            provision
-                .initialized(InitializedKind::ReaderScratch, 1)
                 .map_err(ReadError::from)?;
             pointer.push('/');
             match step {
@@ -1837,9 +1822,6 @@ impl Build {
                     provision
                         .work(WorkKind::ReaderScratch, digits)
                         .map_err(ReadError::from)?;
-                    provision
-                        .initialized(InitializedKind::ReaderScratch, digits)
-                        .map_err(ReadError::from)?;
                     let _ = write!(pointer, "{index}");
                 }
                 Step::Name(range) => {
@@ -1848,14 +1830,6 @@ impl Build {
                         .work(WorkKind::ReaderScratch, name.len())
                         .map_err(ReadError::from)?;
                     for character in name.chars() {
-                        let initialized = if matches!(character, '~' | '/') {
-                            2
-                        } else {
-                            character.len_utf8()
-                        };
-                        provision
-                            .initialized(InitializedKind::ReaderScratch, initialized)
-                            .map_err(ReadError::from)?;
                         match character {
                             '~' => pointer.push_str("~0"),
                             '/' => pointer.push_str("~1"),
@@ -1892,16 +1866,16 @@ impl Build {
         };
         self.order.clear();
         provision
-            .grow(&mut self.order, children.len())
-            .map_err(ReadError::from)?;
-        provision
-            .work(WorkKind::ReaderSort, children.len())
-            .map_err(ReadError::from)?;
-        provision
             .initialized(
                 InitializedKind::ReaderScratch,
                 core::mem::size_of::<usize>().saturating_mul(children.len()),
             )
+            .map_err(ReadError::from)?;
+        provision
+            .grow(&mut self.order, children.len())
+            .map_err(ReadError::from)?;
+        provision
+            .work(WorkKind::ReaderSort, children.len())
             .map_err(ReadError::from)?;
         self.order.extend(0..children.len());
         try_heapsort_by(&mut self.order, |left, right| {
@@ -1965,10 +1939,10 @@ impl Builder for Build {
 
     fn append(&mut self, provision: &mut Provision<'_>, piece: &str) -> Result<(), ReadError> {
         provision
-            .grow_text(&mut self.text, piece.len())
+            .initialized(InitializedKind::ReaderText, piece.len())
             .map_err(ReadError::from)?;
         provision
-            .initialized(InitializedKind::ReaderText, piece.len())
+            .grow_text(&mut self.text, piece.len())
             .map_err(ReadError::from)?;
         self.text.push_str(piece);
         Ok(())
@@ -1977,10 +1951,10 @@ impl Builder for Build {
     fn node(&mut self, provision: &mut Provision<'_>, slot: Slot) -> Result<usize, ReadError> {
         let id = self.ranges.len();
         self.ranges.grow_push(provision, slot.range)?;
-        provision.grow(&mut self.tags, 1).map_err(ReadError::from)?;
         provision
             .initialized(InitializedKind::ArenaEntry, core::mem::size_of::<SlotTag>())
             .map_err(ReadError::from)?;
+        provision.grow(&mut self.tags, 1).map_err(ReadError::from)?;
         self.tags.push(slot.tag);
         Ok(id)
     }
@@ -1999,13 +1973,13 @@ impl Builder for Build {
 
     fn push_item(&mut self, provision: &mut Provision<'_>, id: usize) -> Result<(), ReadError> {
         provision
-            .grow(&mut self.scratch_items, 1)
-            .map_err(ReadError::from)?;
-        provision
             .initialized(
                 InitializedKind::ReaderScratch,
                 core::mem::size_of::<usize>(),
             )
+            .map_err(ReadError::from)?;
+        provision
+            .grow(&mut self.scratch_items, 1)
             .map_err(ReadError::from)?;
         self.scratch_items.push(id);
         Ok(())
@@ -2017,13 +1991,13 @@ impl Builder for Build {
         member: PendingMember,
     ) -> Result<(), ReadError> {
         provision
-            .grow(&mut self.scratch_members, 1)
-            .map_err(ReadError::from)?;
-        provision
             .initialized(
                 InitializedKind::ReaderScratch,
                 core::mem::size_of::<PendingMember>(),
             )
+            .map_err(ReadError::from)?;
+        provision
+            .grow(&mut self.scratch_members, 1)
             .map_err(ReadError::from)?;
         self.scratch_members.push(member);
         Ok(())
@@ -2046,10 +2020,9 @@ impl Builder for Build {
             self.check_unique_names(provision, stack, open.start)?;
             let pending = self.scratch_members.get(open.start..).unwrap_or_default();
             let start = self.members.len();
-            self.members.grow_for(provision, pending.len())?;
+            self.members.admit_and_grow(provision, pending.len())?;
             for member in pending {
-                self.members
-                    .push_initialized(provision, member.name, member.id)?;
+                self.members.push_admitted(member.name, member.id)?;
             }
             self.scratch_members.truncate(open.start);
             Slot::object(Range {
@@ -2059,9 +2032,9 @@ impl Builder for Build {
         } else {
             let items = self.scratch_items.get(open.start..).unwrap_or_default();
             let start = self.items.len();
-            self.items.grow_for(provision, items.len())?;
+            self.items.admit_and_grow(provision, items.len())?;
             for id in items {
-                self.items.push_initialized(provision, *id)?;
+                self.items.push_admitted(*id)?;
             }
             self.scratch_items.truncate(open.start);
             Slot::array(Range {
@@ -2307,7 +2280,11 @@ impl<'i, 'r, B: Builder> Parser<'i, 'r, B> {
                     match self.inspect()? {
                         Some(b',') => {
                             self.position += 1;
-                            if object { Expect::Name } else { Expect::Value }
+                            if object {
+                                Expect::Name
+                            } else {
+                                Expect::Value
+                            }
                         }
                         Some(b']') if !object => {
                             self.position += 1;
@@ -2344,13 +2321,13 @@ impl<'i, 'r, B: Builder> Parser<'i, 'r, B> {
                 self.position += 1;
                 let object = byte == b'{';
                 self.provision
-                    .grow(&mut self.stack, 1)
-                    .map_err(ReadError::from)?;
-                self.provision
                     .initialized(
                         InitializedKind::ReaderScratch,
                         core::mem::size_of::<OpenContainer>(),
                     )
+                    .map_err(ReadError::from)?;
+                self.provision
+                    .grow(&mut self.stack, 1)
                     .map_err(ReadError::from)?;
                 self.stack.push(OpenContainer {
                     object,

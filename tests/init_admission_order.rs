@@ -4,8 +4,8 @@
 //! length before the physical capacity request that serves it.
 
 use quire_canonical::{
-    Document, Encode, Error, InitializedKind, Limits, ReadError, Reservation, ReservationDenied,
-    ReservationRequest, Writer, read, read_with_reservation, to_vec,
+    read, read_with_reservation, to_vec, Document, Encode, Error, InitializedKind, Limits,
+    ReadError, Reservation, ReservationDenied, ReservationRequest, Writer,
 };
 
 const MAX_INPUT: u64 = u64::MAX;
