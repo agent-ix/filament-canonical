@@ -111,7 +111,7 @@ use core::fmt;
 use crate::escape::escape_fragment;
 use crate::number::{exact_integer_double, with_double_text};
 use crate::order::{
-    NameWork, Unescaped, cmp_member_names_admitted, cmp_names_admitted, try_heapsort_by,
+    cmp_member_names_admitted, cmp_names_admitted, try_heapsort_by, NameWork, Unescaped,
 };
 use crate::reservation::Provision;
 use crate::{
@@ -544,8 +544,6 @@ impl<'s, S: Sink + ?Sized> Writer<'s, S> {
             writer.before_value()?;
             writer.produce(b"{")?;
             if writer.in_order {
-                writer.provision.grow(&mut writer.ordered, 1)?;
-                writer.push_open(Open::Ordered)?;
                 writer
                     .provision
                     .initialized(
@@ -553,6 +551,8 @@ impl<'s, S: Sink + ?Sized> Writer<'s, S> {
                         core::mem::size_of::<Ordered>(),
                     )
                     .map_err(Error::from)?;
+                writer.provision.grow(&mut writer.ordered, 1)?;
+                writer.push_open(Open::Ordered)?;
                 writer.ordered.push(Ordered {
                     names: writer.names.len(),
                     named: false,
@@ -561,6 +561,13 @@ impl<'s, S: Sink + ?Sized> Writer<'s, S> {
                 return Ok(());
             }
             let start = buffer_offset(&writer.buffer)?;
+            writer
+                .provision
+                .initialized(
+                    InitializedKind::WriterStateEntry,
+                    core::mem::size_of::<Frame>(),
+                )
+                .map_err(Error::from)?;
             writer.provision.grow(&mut writer.frames, 1)?;
             writer.push_open(Open::Object)?;
             let frame = Frame {
@@ -569,13 +576,6 @@ impl<'s, S: Sink + ?Sized> Writer<'s, S> {
                 children: index_u32(writer.open_children.len())?,
                 pending: None,
             };
-            writer
-                .provision
-                .initialized(
-                    InitializedKind::WriterStateEntry,
-                    core::mem::size_of::<Frame>(),
-                )
-                .map_err(Error::from)?;
             writer.frames.push(frame);
             Ok(())
         })
@@ -775,13 +775,13 @@ impl<'s, S: Sink + ?Sized> Writer<'s, S> {
     }
 
     fn push_open(&mut self, open: Open) -> Result<(), Error> {
-        self.provision.grow(&mut self.stack, 1)?;
         self.provision
             .initialized(
                 InitializedKind::WriterStateEntry,
                 core::mem::size_of::<Open>(),
             )
             .map_err(Error::from)?;
+        self.provision.grow(&mut self.stack, 1)?;
         self.stack.push(open);
         Ok(())
     }
@@ -821,10 +821,10 @@ impl<'s, S: Sink + ?Sized> Writer<'s, S> {
                 bytes,
             )
         } else {
-            self.provision.grow(&mut self.buffer, bytes.len())?;
             self.provision
                 .initialized(InitializedKind::WriterBuffer, bytes.len())
                 .map_err(Error::from)?;
+            self.provision.grow(&mut self.buffer, bytes.len())?;
             self.buffer.extend_from_slice(bytes);
             Ok(())
         }
@@ -911,10 +911,10 @@ impl<'s, S: Sink + ?Sized> Writer<'s, S> {
         self.quoted(name)?;
         self.produce(b":")?;
         self.names.truncate(start);
-        self.provision.grow(&mut self.names, name.len())?;
         self.provision
             .initialized(InitializedKind::WriterNameBuffer, name.len())
             .map_err(Error::from)?;
+        self.provision.grow(&mut self.names, name.len())?;
         self.names.extend_from_slice(name.as_bytes());
         let frame = self.top_ordered()?;
         frame.named = true;
@@ -943,13 +943,13 @@ impl<'s, S: Sink + ?Sized> Writer<'s, S> {
         let start = frame.pending.take().ok_or(Error::Internal {
             invariant: "a member value follows its name",
         })?;
-        self.provision.grow(&mut self.open_members, 1)?;
         self.provision
             .initialized(
                 InitializedKind::WriterIndexEntry,
                 core::mem::size_of::<Span>(),
             )
             .map_err(Error::from)?;
+        self.provision.grow(&mut self.open_members, 1)?;
         self.open_members.push(Span { start, end });
         Ok(())
     }
@@ -1007,6 +1007,9 @@ impl<'s, S: Sink + ?Sized> Writer<'s, S> {
             if comparison.is_eq() {
                 let name_length = decoded_member_name_length(member, provision)?;
                 let mut name = Vec::new();
+                provision
+                    .initialized(InitializedKind::WriterNameBuffer, name_length)
+                    .map_err(Error::from)?;
                 provision.grow(&mut name, name_length)?;
                 let mut decoded = Unescaped::member_name(member);
                 while let Some(byte) = decoded.next_admitted(|| {
@@ -1014,9 +1017,6 @@ impl<'s, S: Sink + ?Sized> Writer<'s, S> {
                         .work(WorkKind::WriterNameDecode, 1)
                         .map_err(Error::from)
                 })? {
-                    provision
-                        .initialized(InitializedKind::WriterNameBuffer, 1)
-                        .map_err(Error::from)?;
                     name.push(byte);
                 }
                 return Err(Error::DuplicateMemberName {
@@ -1065,21 +1065,21 @@ impl<'s, S: Sink + ?Sized> Writer<'s, S> {
             self.open_members.truncate(frame.members as usize);
             self.open_children.truncate(frame.children as usize);
             let id = index_u32(self.closed.len())?;
-            self.provision.grow(&mut self.closed, 1)?;
             self.provision
                 .initialized(
                     InitializedKind::WriterStateEntry,
                     core::mem::size_of::<Closed>(),
                 )
                 .map_err(Error::from)?;
+            self.provision.grow(&mut self.closed, 1)?;
             self.closed.push(closed);
-            self.provision.grow(&mut self.open_children, 1)?;
             self.provision
                 .initialized(
                     InitializedKind::WriterIndexEntry,
                     core::mem::size_of::<u32>(),
                 )
                 .map_err(Error::from)?;
+            self.provision.grow(&mut self.open_children, 1)?;
             self.open_children.push(id);
         }
         self.after_value()
@@ -1114,13 +1114,13 @@ impl<'s, S: Sink + ?Sized> Writer<'s, S> {
         members: &[Span],
         children: &[u32],
     ) -> Result<(), Error> {
-        provision.grow(tasks, 1)?;
         provision
             .initialized(
                 InitializedKind::WriterStateEntry,
                 core::mem::size_of::<Task>(),
             )
             .map_err(Error::from)?;
+        provision.grow(tasks, 1)?;
         tasks.push(Task::Body {
             owner: Owner::Root,
             next: 0,
@@ -1147,13 +1147,13 @@ impl<'s, S: Sink + ?Sized> Writer<'s, S> {
                             if next > 0 {
                                 emit(&mut *self.sink, &mut self.staged, provision, b",")?;
                             }
-                            provision.grow(tasks, 2)?;
                             provision
                                 .initialized(
                                     InitializedKind::WriterStateEntry,
                                     core::mem::size_of::<Task>().saturating_mul(2),
                                 )
                                 .map_err(Error::from)?;
+                            provision.grow(tasks, 2)?;
                             tasks.push(Task::Body {
                                 owner,
                                 next: next.saturating_add(1),
@@ -1178,7 +1178,6 @@ impl<'s, S: Sink + ?Sized> Writer<'s, S> {
                     let first = starts_by(span.start);
                     let last = starts_by(span.end);
                     let inside = own_children.get(first..last).unwrap_or_default();
-                    provision.grow(tasks, inside.len().saturating_mul(2).saturating_add(1))?;
                     let task_count = inside.len().saturating_mul(2).saturating_add(1);
                     provision
                         .initialized(
@@ -1186,6 +1185,7 @@ impl<'s, S: Sink + ?Sized> Writer<'s, S> {
                             core::mem::size_of::<Task>().saturating_mul(task_count),
                         )
                         .map_err(Error::from)?;
+                    provision.grow(tasks, task_count)?;
                     let mut cursor = span.end;
                     for child in inside.iter().rev() {
                         let nested = self.closed_at(*child)?;
@@ -1283,10 +1283,10 @@ fn emit<S: Sink + ?Sized>(
     bytes: &[u8],
 ) -> Result<(), Error> {
     if provision.is_metered() {
-        provision.grow(staged, bytes.len())?;
         provision
             .initialized(InitializedKind::WriterBuffer, bytes.len())
             .map_err(Error::from)?;
+        provision.grow(staged, bytes.len())?;
         staged.extend_from_slice(bytes);
         Ok(())
     } else {
@@ -1336,13 +1336,13 @@ fn append<T: Copy>(
     items: &[T],
 ) -> Result<Span, Error> {
     let start = index_u32(list.len())?;
-    provision.grow(list, items.len())?;
     provision
         .initialized(
             InitializedKind::WriterIndexEntry,
             core::mem::size_of::<T>().saturating_mul(items.len()),
         )
         .map_err(Error::from)?;
+    provision.grow(list, items.len())?;
     list.extend_from_slice(items);
     Ok(Span {
         start,

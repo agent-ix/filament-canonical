@@ -119,7 +119,7 @@ fn the_counting_pass_holds_nothing_but_the_stack() {
             read_exact_with_reservation(input.as_bytes(), u64::MAX, &mut recorder).expect("reads");
         assert_eq!(
             recorder.requests,
-            [64, width, 8 * (width + 1), width + 1, 4 * width, 8 * width],
+            [64, width, 8 * (width + 1), width + 1, 8 * width, 4 * width],
             "width {width}"
         );
         assert_eq!(recorder.live_when_asked[1], 64, "width {width}");

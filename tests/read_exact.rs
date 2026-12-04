@@ -145,8 +145,9 @@ fn counts(document: &Document) -> Counts {
     counts
 }
 
-/// The requests the docs promise for an accepted input, in order: the
-/// stack's growth to the deepest nesting, then each list once.
+/// The requests the docs promise for an accepted input: the stack's growth to
+/// the deepest nesting, then each list once, at its first fill. The order of
+/// the lists follows the grammar, so callers compare them sorted.
 fn promised_requests(counts: &Counts) -> Vec<usize> {
     let mut requests = Vec::new();
     let mut capacity = 0_usize;
@@ -171,6 +172,11 @@ fn promised_requests(counts: &Counts) -> Vec<usize> {
     requests
 }
 
+fn sorted(mut requests: Vec<usize>) -> Vec<usize> {
+    requests.sort_unstable();
+    requests
+}
+
 /// The exact reader agrees with the growing one on `input`; for an accepted
 /// input it asks exactly the promised requests, fewer bytes in total, and
 /// keeps exactly the arena. A denial at any request is that request's
@@ -183,8 +189,8 @@ fn check(input: &[u8]) {
     if let Ok(document) = &new {
         let counts = counts(document);
         assert_eq!(
-            new_recorder.requests,
-            promised_requests(&counts),
+            sorted(new_recorder.requests.clone()),
+            sorted(promised_requests(&counts)),
             "{counts:?}"
         );
         assert!(
@@ -467,8 +473,8 @@ fn a_tight_budget_orders_outcomes_as_documented() {
     assert!(nothing.requests.is_empty());
 
     // A duplicate name early in a large document: the growing reader reaches
-    // it with little charged; pass 2 reserves the arena for the whole input
-    // first, which this budget refuses.
+    // it with little charged; pass 2 reserves each list for the whole input
+    // at its first fill, which this budget refuses.
     let mut input = String::from("[{\"a\":1,\"a\":2}");
     for index in 0..1000 {
         input.push_str(&format!(",{index}"));
@@ -520,7 +526,10 @@ fn exact_asks_less_than_growing_at_scale() {
         let document = new.expect("reads");
         assert_eq!(Ok(&document), old.as_ref());
         let counts = counts(&document);
-        assert_eq!(new_recorder.requests, promised_requests(&counts));
+        assert_eq!(
+            sorted(new_recorder.requests.clone()),
+            sorted(promised_requests(&counts))
+        );
         let (old_total, new_total) = (old_recorder.total(), new_recorder.total());
         let length = input.len() as f64;
         let retained_old = old.as_ref().map(Document::retained_bytes).unwrap_or(0);

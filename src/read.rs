@@ -34,7 +34,8 @@
 //! [`read_exact_with_reservation`] asks for no growth history: one parser,
 //! generic over what it builds, reads the input once to count each list and
 //! once to fill it, and each list of the document is reserved once at its
-//! exact final size. Its doc gives the bytes asked as a formula of the
+//! exact final size, at the list's first growth and after the initialized
+//! length that growth serves is admitted. Its doc gives the bytes asked as a formula of the
 //! document, and the outcome order that differs under a tight budget.
 //!
 //! Retention: the sum of capacity-request bytes bounds the read's peak heap,
@@ -365,6 +366,19 @@ enum RangeVec {
 }
 
 impl RangeVec {
+    /// Reserve exactly `length` elements up front, for a copy that counted them.
+    fn reserve_exact(
+        &mut self,
+        provision: &mut Provision<'_>,
+        length: usize,
+    ) -> Result<(), ReadError> {
+        match self {
+            Self::Bits32(values) => reserve_exact(provision, values, length),
+            Self::Bits40(values) => reserve_exact(provision, values, length),
+            Self::Native(values) => reserve_exact(provision, values, length),
+        }
+    }
+
     fn new(width: IndexWidth) -> Self {
         match width {
             IndexWidth::Bits32 => Self::Bits32(Vec::new()),
@@ -397,41 +411,34 @@ impl RangeVec {
         }
     }
 
-    fn reserve_exact(
+    fn grow_push(
         &mut self,
         provision: &mut Provision<'_>,
-        length: usize,
+        plan: &mut usize,
+        range: Range,
     ) -> Result<(), ReadError> {
-        match self {
-            Self::Bits32(values) => reserve_exact(provision, values, length),
-            Self::Bits40(values) => reserve_exact(provision, values, length),
-            Self::Native(values) => reserve_exact(provision, values, length),
-        }
-    }
-
-    fn grow_push(&mut self, provision: &mut Provision<'_>, range: Range) -> Result<(), ReadError> {
         match self {
             Self::Bits32(values) => {
                 let range = Range32::encode(range).ok_or_else(index_allocation_error)?;
-                provision.grow(values, 1).map_err(ReadError::from)?;
                 provision
                     .initialized(InitializedKind::ArenaEntry, core::mem::size_of::<Range32>())
                     .map_err(ReadError::from)?;
+                grow_planned(provision, values, plan, 1)?;
                 values.push(range);
             }
             Self::Bits40(values) => {
                 let range = Range40::encode(range).ok_or_else(index_allocation_error)?;
-                provision.grow(values, 1).map_err(ReadError::from)?;
                 provision
                     .initialized(InitializedKind::ArenaEntry, core::mem::size_of::<Range40>())
                     .map_err(ReadError::from)?;
+                grow_planned(provision, values, plan, 1)?;
                 values.push(range);
             }
             Self::Native(values) => {
-                provision.grow(values, 1).map_err(ReadError::from)?;
                 provision
                     .initialized(InitializedKind::ArenaEntry, core::mem::size_of::<Range>())
                     .map_err(ReadError::from)?;
+                grow_planned(provision, values, plan, 1)?;
                 values.push(range);
             }
         }
@@ -461,6 +468,19 @@ enum IndexVec {
 }
 
 impl IndexVec {
+    /// Reserve exactly `length` elements up front, for a copy that counted them.
+    fn reserve_exact(
+        &mut self,
+        provision: &mut Provision<'_>,
+        length: usize,
+    ) -> Result<(), ReadError> {
+        match self {
+            Self::Bits32(values) => reserve_exact(provision, values, length),
+            Self::Bits40(values) => reserve_exact(provision, values, length),
+            Self::Native(values) => reserve_exact(provision, values, length),
+        }
+    }
+
     fn new(width: IndexWidth) -> Self {
         match width {
             IndexWidth::Bits32 => Self::Bits32(Vec::new()),
@@ -501,58 +521,43 @@ impl IndexVec {
         })
     }
 
-    fn reserve_exact(
+    /// Admit `additional` rows' initialized length, then make room for them.
+    fn admit_and_grow(
         &mut self,
         provision: &mut Provision<'_>,
-        length: usize,
-    ) -> Result<(), ReadError> {
-        match self {
-            Self::Bits32(values) => reserve_exact(provision, values, length),
-            Self::Bits40(values) => reserve_exact(provision, values, length),
-            Self::Native(values) => reserve_exact(provision, values, length),
-        }
-    }
-
-    fn grow_for(
-        &mut self,
-        provision: &mut Provision<'_>,
+        plan: &mut usize,
         additional: usize,
     ) -> Result<(), ReadError> {
-        match self {
-            Self::Bits32(values) => provision.grow(values, additional),
-            Self::Bits40(values) => provision.grow(values, additional),
-            Self::Native(values) => provision.grow(values, additional),
+        let width = match self {
+            Self::Bits32(_) => core::mem::size_of::<u32>(),
+            Self::Bits40(_) => core::mem::size_of::<Packed40>(),
+            Self::Native(_) => core::mem::size_of::<usize>(),
+        };
+        if additional > 0 {
+            provision
+                .initialized(
+                    InitializedKind::IndexEntry,
+                    width.saturating_mul(additional),
+                )
+                .map_err(ReadError::from)?;
         }
-        .map_err(ReadError::from)
+        match self {
+            Self::Bits32(values) => grow_planned(provision, values, plan, additional),
+            Self::Bits40(values) => grow_planned(provision, values, plan, additional),
+            Self::Native(values) => grow_planned(provision, values, plan, additional),
+        }
     }
 
-    fn push_initialized(
-        &mut self,
-        provision: &mut Provision<'_>,
-        id: usize,
-    ) -> Result<(), ReadError> {
+    /// Append a row whose initialization `admit_and_grow` already admitted.
+    fn push_admitted(&mut self, id: usize) -> Result<(), ReadError> {
         match self {
             Self::Bits32(values) => {
-                provision
-                    .initialized(InitializedKind::IndexEntry, core::mem::size_of::<u32>())
-                    .map_err(ReadError::from)?;
                 values.push(u32::try_from(id).map_err(|_| index_allocation_error())?);
             }
             Self::Bits40(values) => {
-                provision
-                    .initialized(
-                        InitializedKind::IndexEntry,
-                        core::mem::size_of::<Packed40>(),
-                    )
-                    .map_err(ReadError::from)?;
                 values.push(Packed40::encode(id).ok_or_else(index_allocation_error)?);
             }
-            Self::Native(values) => {
-                provision
-                    .initialized(InitializedKind::IndexEntry, core::mem::size_of::<usize>())
-                    .map_err(ReadError::from)?;
-                values.push(id);
-            }
+            Self::Native(values) => values.push(id),
         }
         Ok(())
     }
@@ -580,6 +585,19 @@ enum MemberVec {
 }
 
 impl MemberVec {
+    /// Reserve exactly `length` elements up front, for a copy that counted them.
+    fn reserve_exact(
+        &mut self,
+        provision: &mut Provision<'_>,
+        length: usize,
+    ) -> Result<(), ReadError> {
+        match self {
+            Self::Bits32(values) => reserve_exact(provision, values, length),
+            Self::Bits40(values) => reserve_exact(provision, values, length),
+            Self::Native(values) => reserve_exact(provision, values, length),
+        }
+    }
+
     fn new(width: IndexWidth) -> Self {
         match width {
             IndexWidth::Bits32 => Self::Bits32(Vec::new()),
@@ -626,71 +644,45 @@ impl MemberVec {
         })
     }
 
-    fn reserve_exact(
+    /// Admit `additional` rows' initialized length, then make room for them.
+    fn admit_and_grow(
         &mut self,
         provision: &mut Provision<'_>,
-        length: usize,
-    ) -> Result<(), ReadError> {
-        match self {
-            Self::Bits32(values) => reserve_exact(provision, values, length),
-            Self::Bits40(values) => reserve_exact(provision, values, length),
-            Self::Native(values) => reserve_exact(provision, values, length),
-        }
-    }
-
-    fn grow_for(
-        &mut self,
-        provision: &mut Provision<'_>,
+        plan: &mut usize,
         additional: usize,
     ) -> Result<(), ReadError> {
-        match self {
-            Self::Bits32(values) => provision.grow(values, additional),
-            Self::Bits40(values) => provision.grow(values, additional),
-            Self::Native(values) => provision.grow(values, additional),
+        let width = match self {
+            Self::Bits32(_) => core::mem::size_of::<Member32>(),
+            Self::Bits40(_) => core::mem::size_of::<Member40>(),
+            Self::Native(_) => core::mem::size_of::<(Range, usize)>(),
+        };
+        if additional > 0 {
+            provision
+                .initialized(
+                    InitializedKind::IndexEntry,
+                    width.saturating_mul(additional),
+                )
+                .map_err(ReadError::from)?;
         }
-        .map_err(ReadError::from)
+        match self {
+            Self::Bits32(values) => grow_planned(provision, values, plan, additional),
+            Self::Bits40(values) => grow_planned(provision, values, plan, additional),
+            Self::Native(values) => grow_planned(provision, values, plan, additional),
+        }
     }
 
-    fn push_initialized(
-        &mut self,
-        provision: &mut Provision<'_>,
-        name: Range,
-        id: usize,
-    ) -> Result<(), ReadError> {
+    /// Append a row whose initialization `admit_and_grow` already admitted.
+    fn push_admitted(&mut self, name: Range, id: usize) -> Result<(), ReadError> {
         match self {
-            Self::Bits32(values) => {
-                provision
-                    .initialized(
-                        InitializedKind::IndexEntry,
-                        core::mem::size_of::<Member32>(),
-                    )
-                    .map_err(ReadError::from)?;
-                values.push(Member32 {
-                    name: Range32::encode(name).ok_or_else(index_allocation_error)?,
-                    id: u32::try_from(id).map_err(|_| index_allocation_error())?,
-                });
-            }
-            Self::Bits40(values) => {
-                provision
-                    .initialized(
-                        InitializedKind::IndexEntry,
-                        core::mem::size_of::<Member40>(),
-                    )
-                    .map_err(ReadError::from)?;
-                values.push(Member40 {
-                    name: Range40::encode(name).ok_or_else(index_allocation_error)?,
-                    id: Packed40::encode(id).ok_or_else(index_allocation_error)?,
-                });
-            }
-            Self::Native(values) => {
-                provision
-                    .initialized(
-                        InitializedKind::IndexEntry,
-                        core::mem::size_of::<(Range, usize)>(),
-                    )
-                    .map_err(ReadError::from)?;
-                values.push((name, id));
-            }
+            Self::Bits32(values) => values.push(Member32 {
+                name: Range32::encode(name).ok_or_else(index_allocation_error)?,
+                id: u32::try_from(id).map_err(|_| index_allocation_error())?,
+            }),
+            Self::Bits40(values) => values.push(Member40 {
+                name: Range40::encode(name).ok_or_else(index_allocation_error)?,
+                id: Packed40::encode(id).ok_or_else(index_allocation_error)?,
+            }),
+            Self::Native(values) => values.push((name, id)),
         }
         Ok(())
     }
@@ -1203,8 +1195,8 @@ impl Encode for NodeRef<'_> {
         }
         let document = self.document;
         let mut tasks = Vec::new();
-        writer.reserve_list(&mut tasks, 1)?;
         writer.admit_initialized(InitializedKind::EncodeTask, core::mem::size_of::<Task>())?;
+        writer.reserve_list(&mut tasks, 1)?;
         tasks.push(Task::Value(self.id));
         while !tasks.is_empty() {
             writer.admit_work(WorkKind::DocumentVisit, 1)?;
@@ -1221,11 +1213,11 @@ impl Encode for NodeRef<'_> {
                         writer.begin_array()?;
                         let mut ids = document.item_ids(range).unwrap_or_else(IndexIter::empty);
                         let additional = ids.len().saturating_add(1);
-                        writer.reserve_list(&mut tasks, additional)?;
                         writer.admit_initialized(
                             InitializedKind::EncodeTask,
                             core::mem::size_of::<Task>().saturating_mul(additional),
                         )?;
+                        writer.reserve_list(&mut tasks, additional)?;
                         tasks.push(Task::EndArray);
                         tasks.extend(ids.by_ref().rev().map(Task::Value));
                     }
@@ -1235,11 +1227,11 @@ impl Encode for NodeRef<'_> {
                             .member_pairs(range)
                             .unwrap_or_else(MemberIter::empty);
                         let additional = pairs.len().saturating_mul(2).saturating_add(1);
-                        writer.reserve_list(&mut tasks, additional)?;
                         writer.admit_initialized(
                             InitializedKind::EncodeTask,
                             core::mem::size_of::<Task>().saturating_mul(additional),
                         )?;
+                        writer.reserve_list(&mut tasks, additional)?;
                         tasks.push(Task::EndObject);
                         for (name, id) in pairs.by_ref().rev() {
                             tasks.push(Task::Value(id));
@@ -1301,11 +1293,12 @@ pub fn read_with_reservation(
 /// duplicate check `Ho`. Its only heap is the open-container stack, which
 /// grows as in [`read_with_reservation`] (doubling from four entries of 16
 /// bytes) to the deepest nesting `D` and is reused by pass 2. Pass 2 asks
-/// `reservation` once per list, before that list's one allocation, in the
-/// order text (`T` bytes), ranges, tags, child ids, members, open-array
-/// children (`8·Hi`), open-object members (`32·Hm`)
-/// and sort buffer (`8·Ho`), skipping an empty list; then it fills them with
-/// the same grammar, and no list grows again. For an accepted input the
+/// `reservation` once per list, at the list's first growth, after the
+/// initialized length that growth serves is admitted and before that list's
+/// one allocation: text (`T` bytes), ranges, tags, child ids, members,
+/// open-array children (`8·Hi`), open-object members (`32·Hm`) and sort
+/// buffer (`8·Ho`), in the order the grammar first fills them, skipping an
+/// empty list; no list grows again. For an accepted input the
 /// bytes asked are therefore
 ///
 /// ```text
@@ -1324,7 +1317,7 @@ pub fn read_with_reservation(
 /// The document, and every refusal with its offset, pointer and lexeme, are
 /// those of [`read_with_reservation`] whenever `reservation` admits every
 /// request. Under a tight budget the order of outcomes can differ, because
-/// the arena is reserved before pass 2 reads anything:
+/// each list is reserved when pass 2 first fills it:
 ///
 /// * a malformed input is refused by pass 1, before any arena reservation,
 ///   when no object of two or more members closes before the fault (so no
@@ -1353,9 +1346,10 @@ pub fn read_with_reservation(
 /// let mut meter = Meter(Vec::new());
 /// let document = read_exact_with_reservation(input, 1024, &mut meter)?;
 /// assert_eq!(document, read(input, 1024)?);
-/// // Stack (4 entries), then text "a12bx" (5), 5 nodes, 2 child ids,
-/// // 2 members, 2 open-array children, 2 open-object members, sort buffer 2.
-/// assert_eq!(meter.0, [64, 5, 5 * 8, 5, 2 * 4, 2 * 12, 2 * 8, 2 * 32, 2 * 8]);
+/// // Stack (4 entries), then each list at its first fill: text "a12bx" (5),
+/// // open-object members (2 * 32), 5 nodes, 5 tags, open-array children
+/// // (2 * 8), child ids (2 * 4), sort buffer (2 * 8), members (2 * 12).
+/// assert_eq!(meter.0, [64, 5, 2 * 32, 5 * 8, 5, 2 * 8, 2 * 4, 2 * 8, 2 * 12]);
 /// assert_eq!(document.retained_bytes(), 5 + 5 * 8 + 5 + 2 * 4 + 2 * 12);
 /// # Ok::<(), quire_canonical::ReadError>(())
 /// ```
@@ -1518,7 +1512,7 @@ fn read_exact_provisioned(
     let mut counting = Parser::new(input, provision, Vec::new(), Count::default());
     let counted = counting.run();
     let Parser {
-        mut provision,
+        provision,
         mut stack,
         builder: count,
         ..
@@ -1541,7 +1535,7 @@ fn read_exact_provisioned(
     // with the building builder. The stack keeps pass 1's capacity, which
     // already holds the deepest nesting.
     stack.clear();
-    let build = Build::exact(&count, width, &mut provision)?;
+    let build = Build::exact(&count, width);
     let mut parser = Parser::new(input, provision, stack, build);
     let root = parser.run()?;
     Ok(parser.builder.into_document(root))
@@ -1641,6 +1635,7 @@ struct Build {
     scratch_members: Vec<PendingMember>,
     /// Reused order buffer for the duplicate-name check.
     order: Vec<usize>,
+    plan: Plan,
 }
 
 /// Reserve `list` at exactly `length` elements, asking the provision for
@@ -1659,6 +1654,55 @@ fn reserve_exact<T>(
         .map_err(|_| ReadError::Allocation { requested: bytes })
 }
 
+/// Make room in `list` for `additional` more items. A counted list's one
+/// exact reservation is taken here, at its first growth, which is after the
+/// caller admitted the initialization it serves.
+fn grow_planned<T>(
+    provision: &mut Provision<'_>,
+    list: &mut Vec<T>,
+    plan: &mut usize,
+    additional: usize,
+) -> Result<(), ReadError> {
+    if additional > 0 && list.capacity() == 0 {
+        reserve_exact(provision, list, core::mem::take(plan))?;
+    }
+    provision.grow(list, additional).map_err(ReadError::from)
+}
+
+/// As [`grow_planned`], for the bytes of `text`.
+fn grow_text_planned(
+    provision: &mut Provision<'_>,
+    text: &mut String,
+    plan: &mut usize,
+    additional: usize,
+) -> Result<(), ReadError> {
+    if additional > 0 && text.capacity() == 0 {
+        let length = core::mem::take(plan);
+        if length > 0 {
+            provision.charge(length).map_err(ReadError::from)?;
+            text.try_reserve_exact(length)
+                .map_err(|_| ReadError::Allocation { requested: length })?;
+        }
+    }
+    provision
+        .grow_text(text, additional)
+        .map_err(ReadError::from)
+}
+
+/// The exact capacity of each counted list, reserved at that list's first
+/// growth; `0` once taken, and always `0` for the growing reader.
+#[derive(Clone, Copy, Default)]
+struct Plan {
+    text: usize,
+    ranges: usize,
+    tags: usize,
+    items: usize,
+    members: usize,
+    scratch_items: usize,
+    scratch_members: usize,
+    order: usize,
+}
+
 impl Build {
     fn new(width: IndexWidth) -> Self {
         Self {
@@ -1670,43 +1714,26 @@ impl Build {
             scratch_items: Vec::new(),
             scratch_members: Vec::new(),
             order: Vec::new(),
+            plan: Plan::default(),
         }
     }
 
-    /// A builder whose lists hold exactly what `count` counted, each reserved
-    /// once, in the order text, ranges, tags, child ids, members, open-array
-    /// children, open-object members, duplicate-sort buffer.
-    fn exact(
-        count: &Count,
-        width: IndexWidth,
-        provision: &mut Provision<'_>,
-    ) -> Result<Self, ReadError> {
+    /// A builder whose lists hold exactly what `count` counted. Each list is
+    /// reserved once, at its first growth and after the initialization that
+    /// growth serves is admitted.
+    fn exact(count: &Count, width: IndexWidth) -> Self {
         let mut build = Self::new(width);
-        if count.text > 0 {
-            provision.charge(count.text).map_err(ReadError::from)?;
-            build
-                .text
-                .try_reserve_exact(count.text)
-                .map_err(|_| ReadError::Allocation {
-                    requested: count.text,
-                })?;
-        }
-        build.ranges.reserve_exact(provision, count.slots)?;
-        reserve_exact(provision, &mut build.tags, count.slots)?;
-        build.items.reserve_exact(provision, count.items)?;
-        build.members.reserve_exact(provision, count.members)?;
-        reserve_exact(
-            provision,
-            &mut build.scratch_items,
-            count.scratch_items_peak,
-        )?;
-        reserve_exact(
-            provision,
-            &mut build.scratch_members,
-            count.scratch_members_peak,
-        )?;
-        reserve_exact(provision, &mut build.order, count.order_peak)?;
-        Ok(build)
+        build.plan = Plan {
+            text: count.text,
+            ranges: count.slots,
+            tags: count.slots,
+            items: count.items,
+            members: count.members,
+            scratch_items: count.scratch_items_peak,
+            scratch_members: count.scratch_members_peak,
+            order: count.order_peak,
+        };
+        build
     }
 
     fn into_document(self, root: usize) -> Document {
@@ -1728,10 +1755,10 @@ impl Build {
             .work(WorkKind::ReaderScratch, text.len())
             .map_err(ReadError::from)?;
         provision
-            .grow_text(&mut copy, text.len())
+            .initialized(InitializedKind::ReaderScratch, text.len())
             .map_err(ReadError::from)?;
         provision
-            .initialized(InitializedKind::ReaderScratch, text.len())
+            .grow_text(&mut copy, text.len())
             .map_err(ReadError::from)?;
         copy.push_str(text);
         Ok(copy)
@@ -1758,10 +1785,10 @@ impl Build {
         let mut items_end = self.scratch_items.len();
         let mut members_end = self.scratch_members.len();
         if let Some((name, children_start)) = below {
-            provision.grow(&mut steps, 1).map_err(ReadError::from)?;
             provision
                 .initialized(InitializedKind::ReaderScratch, core::mem::size_of::<Step>())
                 .map_err(ReadError::from)?;
+            provision.grow(&mut steps, 1).map_err(ReadError::from)?;
             steps.push(Step::Name(name));
             // The object being closed still has its members on the shared
             // list; the ones below it belong to the objects around it.
@@ -1773,18 +1800,18 @@ impl Build {
                     .checked_sub(1)
                     .and_then(|index| self.scratch_members.get(index));
                 if let Some(member) = member {
-                    provision.grow(&mut steps, 1).map_err(ReadError::from)?;
                     provision
                         .initialized(InitializedKind::ReaderScratch, core::mem::size_of::<Step>())
                         .map_err(ReadError::from)?;
+                    provision.grow(&mut steps, 1).map_err(ReadError::from)?;
                     steps.push(Step::Name(member.name));
                 }
                 members_end = open.start;
             } else {
-                provision.grow(&mut steps, 1).map_err(ReadError::from)?;
                 provision
                     .initialized(InitializedKind::ReaderScratch, core::mem::size_of::<Step>())
                     .map_err(ReadError::from)?;
+                provision.grow(&mut steps, 1).map_err(ReadError::from)?;
                 steps.push(Step::Index(items_end.saturating_sub(open.start)));
                 items_end = open.start;
             }
@@ -1816,15 +1843,17 @@ impl Build {
             length = length.saturating_add(1).saturating_add(part);
         }
         let mut pointer = String::new();
+        // The pointer is initialized once, for its whole length, and
+        // admitted before the one allocation that holds it.
+        provision
+            .initialized(InitializedKind::ReaderScratch, length)
+            .map_err(ReadError::from)?;
         provision
             .grow_text(&mut pointer, length)
             .map_err(ReadError::from)?;
         for step in steps.iter().rev() {
             provision
                 .work(WorkKind::ReaderScratch, 1)
-                .map_err(ReadError::from)?;
-            provision
-                .initialized(InitializedKind::ReaderScratch, 1)
                 .map_err(ReadError::from)?;
             pointer.push('/');
             match step {
@@ -1837,9 +1866,6 @@ impl Build {
                     provision
                         .work(WorkKind::ReaderScratch, digits)
                         .map_err(ReadError::from)?;
-                    provision
-                        .initialized(InitializedKind::ReaderScratch, digits)
-                        .map_err(ReadError::from)?;
                     let _ = write!(pointer, "{index}");
                 }
                 Step::Name(range) => {
@@ -1848,14 +1874,6 @@ impl Build {
                         .work(WorkKind::ReaderScratch, name.len())
                         .map_err(ReadError::from)?;
                     for character in name.chars() {
-                        let initialized = if matches!(character, '~' | '/') {
-                            2
-                        } else {
-                            character.len_utf8()
-                        };
-                        provision
-                            .initialized(InitializedKind::ReaderScratch, initialized)
-                            .map_err(ReadError::from)?;
                         match character {
                             '~' => pointer.push_str("~0"),
                             '/' => pointer.push_str("~1"),
@@ -1892,16 +1910,19 @@ impl Build {
         };
         self.order.clear();
         provision
-            .grow(&mut self.order, children.len())
-            .map_err(ReadError::from)?;
-        provision
-            .work(WorkKind::ReaderSort, children.len())
-            .map_err(ReadError::from)?;
-        provision
             .initialized(
                 InitializedKind::ReaderScratch,
                 core::mem::size_of::<usize>().saturating_mul(children.len()),
             )
+            .map_err(ReadError::from)?;
+        grow_planned(
+            provision,
+            &mut self.order,
+            &mut self.plan.order,
+            children.len(),
+        )?;
+        provision
+            .work(WorkKind::ReaderSort, children.len())
             .map_err(ReadError::from)?;
         self.order.extend(0..children.len());
         try_heapsort_by(&mut self.order, |left, right| {
@@ -1965,22 +1986,21 @@ impl Builder for Build {
 
     fn append(&mut self, provision: &mut Provision<'_>, piece: &str) -> Result<(), ReadError> {
         provision
-            .grow_text(&mut self.text, piece.len())
-            .map_err(ReadError::from)?;
-        provision
             .initialized(InitializedKind::ReaderText, piece.len())
             .map_err(ReadError::from)?;
+        grow_text_planned(provision, &mut self.text, &mut self.plan.text, piece.len())?;
         self.text.push_str(piece);
         Ok(())
     }
 
     fn node(&mut self, provision: &mut Provision<'_>, slot: Slot) -> Result<usize, ReadError> {
         let id = self.ranges.len();
-        self.ranges.grow_push(provision, slot.range)?;
-        provision.grow(&mut self.tags, 1).map_err(ReadError::from)?;
+        self.ranges
+            .grow_push(provision, &mut self.plan.ranges, slot.range)?;
         provision
             .initialized(InitializedKind::ArenaEntry, core::mem::size_of::<SlotTag>())
             .map_err(ReadError::from)?;
+        grow_planned(provision, &mut self.tags, &mut self.plan.tags, 1)?;
         self.tags.push(slot.tag);
         Ok(id)
     }
@@ -1999,14 +2019,17 @@ impl Builder for Build {
 
     fn push_item(&mut self, provision: &mut Provision<'_>, id: usize) -> Result<(), ReadError> {
         provision
-            .grow(&mut self.scratch_items, 1)
-            .map_err(ReadError::from)?;
-        provision
             .initialized(
                 InitializedKind::ReaderScratch,
                 core::mem::size_of::<usize>(),
             )
             .map_err(ReadError::from)?;
+        grow_planned(
+            provision,
+            &mut self.scratch_items,
+            &mut self.plan.scratch_items,
+            1,
+        )?;
         self.scratch_items.push(id);
         Ok(())
     }
@@ -2017,14 +2040,17 @@ impl Builder for Build {
         member: PendingMember,
     ) -> Result<(), ReadError> {
         provision
-            .grow(&mut self.scratch_members, 1)
-            .map_err(ReadError::from)?;
-        provision
             .initialized(
                 InitializedKind::ReaderScratch,
                 core::mem::size_of::<PendingMember>(),
             )
             .map_err(ReadError::from)?;
+        grow_planned(
+            provision,
+            &mut self.scratch_members,
+            &mut self.plan.scratch_members,
+            1,
+        )?;
         self.scratch_members.push(member);
         Ok(())
     }
@@ -2046,10 +2072,10 @@ impl Builder for Build {
             self.check_unique_names(provision, stack, open.start)?;
             let pending = self.scratch_members.get(open.start..).unwrap_or_default();
             let start = self.members.len();
-            self.members.grow_for(provision, pending.len())?;
+            self.members
+                .admit_and_grow(provision, &mut self.plan.members, pending.len())?;
             for member in pending {
-                self.members
-                    .push_initialized(provision, member.name, member.id)?;
+                self.members.push_admitted(member.name, member.id)?;
             }
             self.scratch_members.truncate(open.start);
             Slot::object(Range {
@@ -2059,9 +2085,10 @@ impl Builder for Build {
         } else {
             let items = self.scratch_items.get(open.start..).unwrap_or_default();
             let start = self.items.len();
-            self.items.grow_for(provision, items.len())?;
+            self.items
+                .admit_and_grow(provision, &mut self.plan.items, items.len())?;
             for id in items {
-                self.items.push_initialized(provision, *id)?;
+                self.items.push_admitted(*id)?;
             }
             self.scratch_items.truncate(open.start);
             Slot::array(Range {
@@ -2307,7 +2334,11 @@ impl<'i, 'r, B: Builder> Parser<'i, 'r, B> {
                     match self.inspect()? {
                         Some(b',') => {
                             self.position += 1;
-                            if object { Expect::Name } else { Expect::Value }
+                            if object {
+                                Expect::Name
+                            } else {
+                                Expect::Value
+                            }
                         }
                         Some(b']') if !object => {
                             self.position += 1;
@@ -2344,13 +2375,13 @@ impl<'i, 'r, B: Builder> Parser<'i, 'r, B> {
                 self.position += 1;
                 let object = byte == b'{';
                 self.provision
-                    .grow(&mut self.stack, 1)
-                    .map_err(ReadError::from)?;
-                self.provision
                     .initialized(
                         InitializedKind::ReaderScratch,
                         core::mem::size_of::<OpenContainer>(),
                     )
+                    .map_err(ReadError::from)?;
+                self.provision
+                    .grow(&mut self.stack, 1)
                     .map_err(ReadError::from)?;
                 self.stack.push(OpenContainer {
                     object,

@@ -37,6 +37,15 @@ caller-owned sink.
   traversal tasks, and output buffers before initializing those bytes or
   entries. Those owners shall report initialized length separately from
   reserved capacity, including initialization within existing spare capacity.
+- Each such owner shall request admission for the initialized length before it
+  requests physical capacity or allocates for that initialization, so a caller
+  that refuses the initialization sees no corresponding capacity request or
+  allocation. An initialization served by one allocation (a decoded name, an
+  error path, a batch of index rows) is admitted once for its whole length
+  before that allocation, even when a later work refusal in the write of that
+  allocation stops it before every byte is written: the admitted length is
+  the length the allocation was made for. Moving, replacing or sorting cells
+  that are already initialized is not initialized again.
 - Existing physical reservation requests shall remain distinct from work and
   initialized-data requests. An allocator failure shall remain distinct from
   a caller refusal and retain its existing requested-capacity information.
@@ -61,6 +70,7 @@ caller-owned sink.
 | FR-001-AC-3 | For reader strings, document arena/index rows, and reached scratch data, and for writer tasks and buffers, tests independently establish actual initialized lengths and show that admission occurs before initialization, including initialization within spare capacity; physical capacity requests remain separately observed. | Test |
 | FR-001-AC-4 | Encoding an existing native document under one original admission owner traverses the document and writes through the caller's existing writer and sink, preserving native output and refusal order without a substitute parser, encoder, or returned vector. | Demonstration |
 | FR-001-AC-5 | Existing entrypoints share the controlled native owners with permitting admission, and tests preserve the distinction between allocation failure, physical capacity refusal, work refusal, initialized-data refusal, and cancellation, including their original causes and requested sizes. | Test |
+| FR-001-AC-6 | For every reached reader (growing and exact), document and writer initialization owner (strings, arena and index rows, scratch, traversal tasks, writer state and buffers), a caller ledger that refuses the initialization request sees no earlier physical capacity request for it, at zero, N-1, N and N+1 initialization allowances, with the original refusal, the exact consumed prefix, and no later action; with every event permitted, bytes, strict results, malformed-input location and limit precedence are unchanged, and capacity or allocator refusal stays distinct from logical denial. | Test |
 
 ## Dependencies
 
